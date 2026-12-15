@@ -138,12 +138,45 @@ def _confluence_score(analysis_tf, bias_h4, bias_h1, direction):
     return score, reasons
 
 
+ONESHOT = os.getenv("SMC_ONESHOT", "") == "1"
+STATE_FILE = os.getenv("SMC_STATE_FILE", "")
+
+
+def _state_load():
+    """Sent-signal keys persisted across runs (GitHub Actions / cron mode)."""
+    if not STATE_FILE:
+        return set()
+    try:
+        import json as _j
+        with open(STATE_FILE) as f:
+            data = _j.load(f)
+        now = time.time()
+        return {k for k, ts in data.items() if now - float(ts) < 2 * 86400}
+    except Exception:
+        return set()
+
+
+def _state_save(keys):
+    if not STATE_FILE:
+        return
+    try:
+        import json as _j
+        d = os.path.dirname(STATE_FILE)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        with open(STATE_FILE, "w") as f:
+            _j.dump({k: time.time() for k in keys}, f)
+    except Exception as e:
+        print("[Scanner] state save failed:", e)
+
+
 def scan_loop():
     global scanner_active
     notifier = TelegramNotifier()
-    print("[Scanner] Started — 24/7 mode")
+    sent_keys = _state_load() if ONESHOT else set()
+    print("[Scanner] Started — 24/7 mode" + (" (ONE-SHOT)" if ONESHOT else ""))
     try:
-        if notifier.is_configured():
+        if notifier.is_configured() and not ONESHOT:
             notifier.send_message("🟢 *SMCTERMINAL Scanner ON* — 24/7 scan started. Only high-confluence ICT entries (Sweep + MSS + H4/H1 bias) will be sent here.")
     except Exception:
         pass
@@ -213,6 +246,8 @@ def scan_loop():
                 key = (pair, signal["direction"], str(signal["timestamp"])[:16])
                 if key in _sent_signal_keys:
                     continue
+                if ONESHOT and "|".join(map(str, key)) in sent_keys:
+                    continue
 
                 # cooldown / duplicate guard (60 min)
                 conn = get_db()
@@ -235,6 +270,9 @@ def scan_loop():
                          signal.get("strategy_name", f"ICT Master Concepts - Liquidity Sweep & MSS (Score {score}/6)"), pos_size))
                     conn.commit()
                     _sent_signal_keys.add(key)
+                    if ONESHOT:
+                        sent_keys.add("|".join(map(str, key)))
+                        _state_save(sent_keys)
                     scan_state["signals_sent"] += 1
                     print(f"[Scanner] ✅ TRUSTED {pair} {signal['direction']} score={score}/6 @ {signal['entry']} ({', '.join(reasons)})")
                     try:
@@ -248,6 +286,9 @@ def scan_loop():
             scan_state["last_error"] = str(e)[:200]
         scan_state["last_scan_at"] = datetime.now().isoformat()
         scan_state["rounds"] += 1
+        if ONESHOT:
+            scanner_active = False
+            break
         for _ in range(20):
             if not scanner_active:
                 break

@@ -1,0 +1,59 @@
+name: SMC Scanner (24/7 via GitHub Actions)
+
+# Runs the trusted ICT scanner every 10 minutes.
+# Free on PUBLIC repos (unlimited). On PRIVATE repos GitHub counts minutes —
+# keep this repo Public (no secrets inside: Telegram keys live in repo Secrets).
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch: {}   # manual run button in the Actions tab
+
+concurrency:
+  group: smc-scanner
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: deploy/requirements-prod.txt
+
+      - name: Install dependencies
+        run: pip install -r deploy/requirements-prod.txt
+
+      # Restore the anti-duplicate state (keys of already-sent signals)
+      - name: Restore sent-state
+        uses: actions/cache/restore@v4
+        with:
+          path: state/sent.json
+          key: smc-state-${{ github.run_id }}
+          restore-keys: |
+            smc-state-
+
+      - name: Run one scanner round
+        env:
+          SMC_ONESHOT: "1"
+          SMC_STATE_FILE: state/sent.json
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SCAN_INTERVAL_SECONDS: "60"
+          DEFAULT_TIMEFRAME: 15m
+          RISK_PERCENT_PER_TRADE: "1.0"
+          INITIAL_BALANCE: "10000.0"
+          DEFAULT_WATCHLIST: XAUUSD,BTC/USDT,ETH/USDT,SOL/USDT,EURUSD,GBPUSD,USDJPY,NAS100,US30,WTI
+        run: python run_once.py
+
+      # Save updated state under a fresh unique key (restore picks the newest)
+      - name: Save sent-state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state/sent.json
+          key: smc-state-${{ github.run_id }}-${{ github.run_attempt }}
