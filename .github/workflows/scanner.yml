@@ -6,7 +6,16 @@ name: SMC Scanner (24/7 via GitHub Actions)
 on:
   schedule:
     - cron: "*/10 * * * *"
-  workflow_dispatch: {}   # manual run button in the Actions tab
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "scan = run scanner | telegram_test = send test message only"
+        required: true
+        default: scan
+        type: choice
+        options:
+          - scan
+          - telegram_test
 
 concurrency:
   group: smc-scanner
@@ -40,6 +49,7 @@ jobs:
       - name: Run one scanner round
         env:
           SMC_ONESHOT: "1"
+          SMC_TEST_TELEGRAM: ${{ github.event.inputs.mode == 'telegram_test' && '1' || '' }}
           SMC_STATE_FILE: state/sent.json
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

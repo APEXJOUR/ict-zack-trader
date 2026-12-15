@@ -12,6 +12,17 @@ import backend.main as m  # noqa: E402
 
 
 def main():
+    if os.getenv("SMC_TEST_TELEGRAM", "") == "1":
+        notifier = m.TelegramNotifier()
+        if not notifier.is_configured():
+            print("[Test] Telegram NOT configured — check GitHub Secrets (TELEGRAM_TOKEN / TELEGRAM_CHAT_ID)")
+            return
+        ok = notifier.send_message(
+            "🧪 *SMC Terminal TEST* — GitHub Actions ✅\n"
+            "الـ Secrets صحيحة والبوت كيوصل ميساجات من السحابة.\n"
+            "من دابا الـ Signals الموثوقة (6/6) غادي توصلك هنا تلقائياً كل 10 دقائق.")
+        print("[Test] Telegram sent:", ok)
+        return
     m.scanner_active = True
     m.scan_loop()
     print("[RunOnce] done, exit.")
