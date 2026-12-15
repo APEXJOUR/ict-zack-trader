@@ -15,13 +15,17 @@ def main():
     if os.getenv("SMC_TEST_TELEGRAM", "") == "1":
         notifier = m.TelegramNotifier()
         if not notifier.is_configured():
-            print("[Test] Telegram NOT configured — check GitHub Secrets (TELEGRAM_TOKEN / TELEGRAM_CHAT_ID)")
-            return
+            print("[Test] ❌ Telegram NOT configured — check GitHub Secrets names/values "
+                  "(TELEGRAM_TOKEN, TELEGRAM_CHAT_ID)")
+            raise SystemExit(1)
         ok = notifier.send_message(
             "🧪 *SMC Terminal TEST* — GitHub Actions ✅\n"
             "الـ Secrets صحيحة والبوت كيوصل ميساجات من السحابة.\n"
             "من دابا الـ Signals الموثوقة (6/6) غادي توصلك هنا تلقائياً كل 10 دقائق.")
         print("[Test] Telegram sent:", ok)
+        if not ok:
+            print("[Test] ❌ Send failed — token or chat_id wrong, or bot blocked (send /start to the bot first)")
+            raise SystemExit(1)
         return
     m.scanner_active = True
     m.scan_loop()
