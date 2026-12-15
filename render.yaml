@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: smc-terminal
+    runtime: python
+    plan: free
+    buildCommand: pip install -r deploy/requirements-prod.txt
+    startCommand: python -m uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: TELEGRAM_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: SCAN_INTERVAL_SECONDS
+        value: "60"
+      - key: DEFAULT_TIMEFRAME
+        value: 15m
+      - key: RISK_PERCENT_PER_TRADE
+        value: "1.0"
+      - key: INITIAL_BALANCE
+        value: "10000.0"
+      - key: DEFAULT_WATCHLIST
+        value: XAUUSD,BTC/USDT,ETH/USDT,SOL/USDT,EURUSD,GBPUSD,USDJPY,NAS100,US30,WTI

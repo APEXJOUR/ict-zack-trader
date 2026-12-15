@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+pandas
+ccxt
+requests
+python-dotenv
+pydantic
+yfinance

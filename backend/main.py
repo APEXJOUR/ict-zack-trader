@@ -1,0 +1,510 @@
+import os
+import sys
+import threading
+import time
+import asyncio
+from datetime import datetime, timedelta
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from typing import List, Optional
+
+from database import get_db, init_db
+from data_feed import DataFeed, SYMBOLS, normalize_symbol
+from strategies.ict_strategy import ICTStrategyEngine
+from backtester import Backtester
+from telegram_notifier import TelegramNotifier
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
+except Exception:
+    pass
+
+app = FastAPI(title="Multiwave Trading Sentinel Pro", version="3.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+init_db()
+FEED = DataFeed()
+ENGINE = ICTStrategyEngine()
+scanner_active = False
+scanner_thread = None
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+DEFAULT_WATCHLIST = "XAUUSD,BTC/USDT,ETH/USDT,SOL/USDT,EURUSD,GBPUSD,USDJPY,NAS100,US30,WTI"
+
+
+class BotControl(BaseModel):
+    action: str
+
+
+class BacktestRequest(BaseModel):
+    pair: str
+    timeframe: str = "1h"
+    initial_balance: float = 10000.0
+    risk_pct: float = 1.0
+    limit: int = 500
+
+
+def _settings():
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT key, value FROM settings")
+    s = {r["key"]: r["value"] for r in cur.fetchall()}
+    conn.close()
+    return s
+
+
+def _fmt_ts(ts):
+    try:
+        return pd.Timestamp(ts).strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return str(ts)
+
+
+import pandas as pd
+
+
+# ---------------- Scanner ----------------
+def _track_outcomes():
+    """Update ACTIVE signals against latest close."""
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM signals WHERE status='ACTIVE'")
+    rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
+    for s in rows:
+        df = FEED.fetch_ohlcv(s["pair"], s["timeframe"] or "1h", 5)
+        if df is None or df.empty:
+            continue
+        last = float(df["close"].iloc[-1])
+        low, high = float(df["low"].iloc[-1]), float(df["high"].iloc[-1])
+        new_status = None
+        if s["direction"] == "LONG":
+            if low <= s["sl"]:
+                new_status = "SL_HIT"
+            elif high >= s["tp2"]:
+                new_status = "TP2_HIT"
+            elif high >= s["tp1"]:
+                new_status = "TP1_HIT"
+        else:
+            if high >= s["sl"]:
+                new_status = "SL_HIT"
+            elif low <= s["tp2"]:
+                new_status = "TP2_HIT"
+            elif low <= s["tp1"]:
+                new_status = "TP1_HIT"
+        if new_status:
+            conn = get_db()
+            cur = conn.cursor()
+            cur.execute("UPDATE signals SET status=?, outcome=?, timestamp=timestamp WHERE id=?",
+                        (new_status, new_status, s["id"]))
+            conn.commit()
+            conn.close()
+
+
+scan_state = {"last_scan_at": None, "rounds": 0, "pairs_scanned": 0, "signals_sent": 0, "last_error": None}
+_sent_signal_keys = set()
+
+
+def _confluence_score(analysis_tf, bias_h4, bias_h1, direction):
+    """Trusted-trade filter: only high-confluence setups reach Telegram."""
+    score, reasons = 0, []
+    want = "BULLISH" if direction == "LONG" else "BEARISH"
+    if bias_h4 == want:
+        score += 2; reasons.append("H4 bias aligned")
+    if bias_h1 == want:
+        score += 1; reasons.append("H1 bias aligned")
+    zone = (analysis_tf or {}).get("zone")
+    if (direction == "LONG" and zone == "DISCOUNT") or (direction == "SHORT" and zone == "PREMIUM"):
+        score += 1; reasons.append(f"price in {zone}")
+    if (analysis_tf or {}).get("latest_fvg"):
+        score += 1; reasons.append("fresh FVG nearby")
+    if (analysis_tf or {}).get("latest_ob"):
+        score += 1; reasons.append("Order Block nearby")
+    return score, reasons
+
+
+def scan_loop():
+    global scanner_active
+    notifier = TelegramNotifier()
+    print("[Scanner] Started — 24/7 mode")
+    try:
+        if notifier.is_configured():
+            notifier.send_message("🟢 *SMCTERMINAL Scanner ON* — 24/7 scan started. Only high-confluence ICT entries (Sweep + MSS + H4/H1 bias) will be sent here.")
+    except Exception:
+        pass
+    while scanner_active:
+        try:
+            s = _settings()
+            watchlist = [p.strip() for p in s.get("watchlist", DEFAULT_WATCHLIST).split(",") if p.strip()]
+            timeframe = s.get("timeframe", "15m") if s.get("timeframe", "15m") in ("15m", "1h", "4h", "1d", "5m", "1m") else "15m"
+            risk_pct = float(s.get("risk_pct", 1.0) or 1.0)
+            balance = float(s.get("balance", 10000.0) or 10000.0)
+            max_daily = float(s.get("max_daily_loss_pct", 3.0) or 3.0)
+
+            # max daily loss guard: today's SL hits * risk
+            conn = get_db()
+            cur = conn.cursor()
+            today = datetime.now().strftime("%Y-%m-%d")
+            cur.execute("SELECT COUNT(*) c FROM signals WHERE status='SL_HIT' AND date(timestamp)=?", (today,))
+            sl_today = cur.fetchone()["c"] or 0
+            conn.close()
+            if sl_today * risk_pct >= max_daily:
+                print(f"[Scanner] Max daily loss reached ({sl_today * risk_pct}%). Pausing.")
+                time.sleep(60)
+                continue
+
+            _track_outcomes()
+
+            for pair_raw in watchlist:
+                if not scanner_active:
+                    break
+                pair = normalize_symbol(pair_raw)
+                df = FEED.fetch_ohlcv(pair, timeframe, 200)
+                if df is None or len(df) < 30:
+                    continue
+
+                scan_state["pairs_scanned"] += 1
+
+                # Closed candles only (drop the still-forming last candle — no repaint)
+                df_closed = df.iloc[:-1] if len(df) > 31 else df
+
+                # Multi-timeframe bias (H4 + H1)
+                def _bias(tf_):
+                    d_ = FEED.fetch_ohlcv(pair, tf_, 200)
+                    if d_ is None or (hasattr(d_, "empty") and d_.empty):
+                        return "NEUTRAL"
+                    return ENGINE.analyze(d_)["bias"]
+                bias_h4 = _bias("4h")
+                bias_h1 = _bias("1h")
+
+                signal = ENGINE.evaluate_signal(df_closed, pair, timeframe)
+                if not signal:
+                    time.sleep(1)
+                    continue
+
+                # Trusted (PRO) filter: ALL conditions must pass — H4+H1 bias, zone,
+                # sweep, MSS and POI. Only then is a trade sent to Telegram.
+                cond = ENGINE.evaluate_conditions(df_closed, bias_h4, bias_h1)
+                side = cond["long" if signal["direction"] == "LONG" else "short"]
+                score, reasons = side["met_count"], [c["name"] for c in side["conditions"] if c["met"]]
+                if not side["passed"]:
+                    missing = [c["name"] for c in side["conditions"] if not c["met"]]
+                    print(f"[Scanner] {pair} {signal['direction']} NOT SENT — missing: {', '.join(missing)}")
+                    continue
+                signal["score"] = score
+                signal["reasons"] = reasons
+
+                # One signal per candle: dedup on (pair, direction, candle timestamp)
+                key = (pair, signal["direction"], str(signal["timestamp"])[:16])
+                if key in _sent_signal_keys:
+                    continue
+
+                # cooldown / duplicate guard (60 min)
+                conn = get_db()
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT id FROM signals WHERE pair=? AND direction=? AND timestamp >= datetime('now','-60 minutes')",
+                    (pair, signal["direction"]))
+                dup = cur.fetchone()
+                if not dup:
+                    risk_amt = balance * risk_pct / 100.0
+                    unit_risk = abs(signal["entry"] - signal["sl"]) or 1e-9
+                    pos_size = round(risk_amt / unit_risk, 6)
+                    signal["pair"] = pair
+                    signal["position_size"] = pos_size
+                    cur.execute(
+                        """INSERT INTO signals (timestamp, pair, direction, entry, sl, tp1, tp2, risk_reward, timeframe, strategy_name, position_size, status, outcome)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?,'ACTIVE','PENDING')""",
+                        (signal["timestamp"], pair, signal["direction"], signal["entry"], signal["sl"],
+                         signal["tp1"], signal["tp2"], signal["risk_reward"], signal.get("timeframe", timeframe),
+                         signal.get("strategy_name", f"ICT Master Concepts - Liquidity Sweep & MSS (Score {score}/6)"), pos_size))
+                    conn.commit()
+                    _sent_signal_keys.add(key)
+                    scan_state["signals_sent"] += 1
+                    print(f"[Scanner] ✅ TRUSTED {pair} {signal['direction']} score={score}/6 @ {signal['entry']} ({', '.join(reasons)})")
+                    try:
+                        notifier.send_signal(signal)
+                    except Exception as e:
+                        print("Telegram error:", e)
+                conn.close()
+                time.sleep(1)
+        except Exception as e:
+            print("[Scanner Error]", e)
+            scan_state["last_error"] = str(e)[:200]
+        scan_state["last_scan_at"] = datetime.now().isoformat()
+        scan_state["rounds"] += 1
+        for _ in range(20):
+            if not scanner_active:
+                break
+            time.sleep(1)
+    print("[Scanner] Stopped")
+
+
+# ---------------- WebSocket ----------------
+class ConnectionManager:
+    def __init__(self):
+        self.active = []
+
+    async def connect(self, ws, pair="BTC/USDT", tf="1h"):
+        await ws.accept()
+        self.active.append(ws)
+
+    def disconnect(self, ws):
+        if ws in self.active:
+            self.active.remove(ws)
+
+
+manager = ConnectionManager()
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket):
+    await manager.connect(ws)
+    pair, tf = "XAUUSD", "15m"
+    try:
+        while True:
+            try:
+                msg = await asyncio.wait_for(ws.receive_text(), timeout=0.1)
+                try:
+                    import json
+                    data = json.loads(msg)
+                    pair = normalize_symbol(data.get("pair", pair))
+                    tf = data.get("timeframe", tf)
+                except Exception:
+                    pass
+            except asyncio.TimeoutError:
+                pass
+            df = await asyncio.to_thread(FEED.fetch_ohlcv, pair, tf, 5)
+            price = float(df["close"].iloc[-1]) if df is not None and not df.empty else None
+            await ws.send_json({"type": "ticker", "pair": pair, "timeframe": tf, "price": price,
+                                "timestamp": datetime.now().strftime("%H:%M:%S")})
+            await asyncio.sleep(3)
+    except WebSocketDisconnect:
+        manager.disconnect(ws)
+    except Exception:
+        manager.disconnect(ws)
+
+
+# ---------------- API ----------------
+@app.get("/api/status")
+def get_status():
+    s = _settings()
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT COUNT(*) c FROM signals")
+    total = cur.fetchone()["c"] or 0
+    cur.execute("SELECT COUNT(*) c FROM signals WHERE status='ACTIVE'")
+    active = cur.fetchone()["c"] or 0
+    cur.execute("SELECT COUNT(*) c FROM signals WHERE status LIKE 'TP%'")
+    wins = cur.fetchone()["c"] or 0
+    cur.execute("SELECT COUNT(*) c FROM signals WHERE status='SL_HIT'")
+    losses = cur.fetchone()["c"] or 0
+    conn.close()
+    return {
+        "status": "running" if scanner_active else "stopped",
+        "mode": "24/7" if scanner_active else "stopped",
+        "watchlist": s.get("watchlist", DEFAULT_WATCHLIST),
+        "timeframe": s.get("timeframe", "1h"),
+        "risk_pct": float(s.get("risk_pct", 1.0) or 1.0),
+        "balance": float(s.get("balance", 10000.0) or 10000.0),
+        "max_daily_loss_pct": float(s.get("max_daily_loss_pct", 3.0) or 3.0),
+        "scanner": {**scan_state, "total_signals": total, "active_signals": active,
+                    "tp_hits": wins, "sl_hits": losses,
+                    "win_rate": round(100 * wins / (wins + losses), 1) if (wins + losses) else 0.0},
+    }
+
+
+@app.get("/api/best-signals")
+def get_best_signals(limit: int = 10):
+    """Latest ACTIVE trusted signals — the 'Best Entry Points' feed."""
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM signals ORDER BY id DESC LIMIT ?", (limit,))
+    rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
+    return rows
+
+
+@app.get("/api/symbols")
+def get_symbols():
+    return FEED.list_symbols()
+
+
+@app.post("/api/bot/control")
+def bot_control(control: BotControl):
+    global scanner_active, scanner_thread
+    if control.action == "start":
+        if not scanner_active:
+            scanner_active = True
+            scanner_thread = threading.Thread(target=scan_loop, daemon=True)
+            scanner_thread.start()
+        return {"success": True, "message": "Scanner started"}
+    elif control.action == "stop":
+        scanner_active = False
+        return {"success": True, "message": "Scanner stopped"}
+    raise HTTPException(status_code=400, detail="Invalid action")
+
+
+@app.get("/api/signals")
+def get_signals(limit: int = 50):
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM signals ORDER BY id DESC LIMIT ?", (limit,))
+    rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
+    return rows
+
+
+@app.get("/api/ohlcv")
+async def get_ohlcv(pair: str = "XAUUSD", timeframe: str = "1h", limit: int = 200):
+    canonical = normalize_symbol(pair)
+    df = await asyncio.to_thread(FEED.fetch_ohlcv, canonical, timeframe, limit)
+    if df is None or df.empty:
+        return {"pair": canonical, "timeframe": timeframe, "candles": [], "error": "No data (market closed / source busy). Try again in a few seconds."}
+    candles = []
+    for _, r in df.tail(limit).iterrows():
+        candles.append({
+            "t": str(r["timestamp"]), "o": float(r["open"]), "h": float(r["high"]),
+            "l": float(r["low"]), "c": float(r["close"]), "v": float(r["volume"]) if "volume" in r else 0,
+        })
+    return {"pair": canonical, "timeframe": timeframe, "candles": candles}
+
+
+@app.get("/api/tickers")
+async def get_tickers(pairs: str = ""):
+    s = _settings()
+    raw = pairs.split(",") if pairs else s.get("watchlist", DEFAULT_WATCHLIST).split(",")
+    target = [normalize_symbol(p) for p in raw if p.strip()][:14]
+
+    async def one(p):
+        df = await asyncio.to_thread(FEED.fetch_ohlcv, p, "1m", 60)
+        if df is None or df.empty or len(df) < 2:
+            df = await asyncio.to_thread(FEED.fetch_ohlcv, p, "1h", 60)
+        if df is None or df.empty:
+            return {"pair": p, "price": None, "change_pct": None}
+        price = float(df["close"].iloc[-1])
+        prev = float(df["close"].iloc[0]) if len(df) > 1 else price
+        chg = ((price - prev) / prev * 100) if prev else 0.0
+        return {"pair": p, "price": price, "change_pct": round(chg, 2),
+                "high": float(df["high"].max()), "low": float(df["low"].min())}
+
+    return await asyncio.gather(*[one(p) for p in target])
+
+
+@app.get("/api/analyze")
+async def analyze(pair: str = "XAUUSD", timeframe: str = "1h"):
+    canonical = normalize_symbol(pair)
+    df = await asyncio.to_thread(FEED.fetch_ohlcv, canonical, timeframe, 300)
+    if df is None or df.empty:
+        return {"pair": canonical, "timeframe": timeframe, "error": "No data"}
+    a = ENGINE.analyze(df)
+    sig = ENGINE.evaluate_signal(df, canonical, timeframe)
+
+    def _b(t_):
+        d_ = FEED.fetch_ohlcv(canonical, t_, 200)
+        return ENGINE.analyze(d_)["bias"] if d_ is not None and not d_.empty else "NEUTRAL"
+
+    bh4, bh1 = _b("4h"), _b("1h")
+    # HTF valid (unmitigated) Bullish/Bearish OBs for 1H & 4H overlays
+    def _obs(tf_):
+        d_ = FEED.fetch_ohlcv(canonical, tf_, 300)
+        if d_ is None or d_.empty:
+            return {"bullish": None, "bearish": None}
+        return ENGINE.analyze(d_).get("obs_valid") or {"bullish": None, "bearish": None}
+    a["obs_htf"] = {"1h": _obs("1h"), "4h": _obs("4h")}
+    cond = ENGINE.evaluate_conditions(df, bh4, bh1)
+    return {"pair": canonical, "timeframe": timeframe, "analysis": a, "signal": sig,
+            "conditions": {"long": cond["long"], "short": cond["short"]},
+            "bias_h4": bh4, "bias_h1": bh1}
+
+
+@app.post("/api/backtest")
+async def run_backtest(req: BacktestRequest):
+    canonical = normalize_symbol(req.pair)
+    df = await asyncio.to_thread(FEED.fetch_ohlcv, canonical, req.timeframe, req.limit)
+    if df is None or df.empty:
+        raise HTTPException(status_code=502, detail=f"No data for {canonical} (market closed or source busy)")
+    bt = Backtester(initial_balance=req.initial_balance, risk_pct=req.risk_pct)
+    results = await asyncio.to_thread(bt.run, df, canonical, req.timeframe)
+    results["pair"] = canonical
+    results["timeframe"] = req.timeframe
+    results["candles"] = int(len(df))
+    try:
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute(
+            """INSERT INTO backtests (timestamp, strategy_name, pair, timeframe, total_trades, win_rate, profit_factor, max_drawdown, expectancy, final_equity)
+               VALUES (datetime('now'), 'ICT Master Concepts',?,?,?,?,?,?,?,?)""",
+            (canonical, req.timeframe, results["total_trades"], results["win_rate"], results["profit_factor"],
+             results["max_drawdown"], results["expectancy"], results["final_equity"]))
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+    return results
+
+
+@app.post("/api/telegram/test")
+def test_telegram():
+    notifier = TelegramNotifier()
+    ok = notifier.send_message("🌊 *Multiwave Trading Sentinel* — Telegram connection OK ✅")
+    if ok:
+        return {"success": True, "message": "Telegram test sent ✅"}
+    raise HTTPException(status_code=400, detail="Telegram not configured. Check .env (TELEGRAM_TOKEN / TELEGRAM_CHAT_ID)")
+
+
+@app.post("/api/settings")
+def update_settings(data: dict):
+    conn = get_db()
+    cur = conn.cursor()
+    for k, v in data.items():
+        cur.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?,?)", (k, str(v)))
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": "Settings saved"}
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "time": datetime.now().isoformat()}
+
+
+# ---------------- Frontend ----------------
+FRONTEND = os.path.join(ROOT, "frontend")
+if os.path.isdir(FRONTEND):
+    app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
+
+    @app.get("/")
+    def home():
+        return FileResponse(os.path.join(FRONTEND, "index.html"))
+
+
+@app.on_event("startup")
+def _autostart_scanner():
+    """24/7 mode: scanner starts automatically with the server."""
+    global scanner_active, scanner_thread
+    if not scanner_active:
+        scanner_active = True
+        scanner_thread = threading.Thread(target=scan_loop, daemon=True)
+        scanner_thread.start()
+        print("[Scanner] Auto-started (24/7 mode)")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)

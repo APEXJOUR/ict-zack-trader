@@ -1,0 +1,21 @@
+# Secrets — NEVER commit
+.env
+.env.local
+
+# Database (signals history)
+*.db
+trading_system.db
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Archives / misc
+smc.zip
+*.log
+.DS_Store
+.claude/
+pdf_text_dump.txt

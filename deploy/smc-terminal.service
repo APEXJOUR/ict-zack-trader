@@ -1,0 +1,17 @@
+[Unit]
+Description=SMC Terminal - ICT Scanner 24/7 (Telegram signals)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__APP_DIR__
+ExecStart=__APP_DIR__/.venv/bin/python backend/main.py
+Restart=always
+RestartSec=5
+# Bot runs as the user who ran the installer (ubuntu/debian/root). Set by install.sh.
+User=__RUN_USER__
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
