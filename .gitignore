@@ -19,3 +19,5 @@ smc.zip
 .DS_Store
 .claude/
 pdf_text_dump.txt
+
+*_dump.txt

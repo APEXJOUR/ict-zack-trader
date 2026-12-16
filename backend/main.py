@@ -18,6 +18,7 @@ from typing import List, Optional
 from database import get_db, init_db
 from data_feed import DataFeed, SYMBOLS, normalize_symbol
 from strategies.ict_strategy import ICTStrategyEngine
+from strategies.sr_strategy import SRBreakoutEngine
 from backtester import Backtester
 from telegram_notifier import TelegramNotifier
 
@@ -40,6 +41,7 @@ app.add_middleware(
 init_db()
 FEED = DataFeed()
 ENGINE = ICTStrategyEngine()
+SR_ENGINE = SRBreakoutEngine()
 scanner_active = False
 scanner_thread = None
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -226,19 +228,34 @@ def scan_loop():
                 bias_h1 = _bias("1h")
 
                 signal = ENGINE.evaluate_signal(df_closed, pair, timeframe)
-                if not signal:
-                    time.sleep(1)
-                    continue
+                score, reasons = 0, []
 
                 # Trusted (PRO) filter: ALL conditions must pass — H4+H1 bias, zone,
                 # sweep, MSS and POI. Only then is a trade sent to Telegram.
-                cond = ENGINE.evaluate_conditions(df_closed, bias_h4, bias_h1)
-                side = cond["long" if signal["direction"] == "LONG" else "short"]
-                score, reasons = side["met_count"], [c["name"] for c in side["conditions"] if c["met"]]
-                if not side["passed"]:
-                    missing = [c["name"] for c in side["conditions"] if not c["met"]]
-                    print(f"[Scanner] {pair} {signal['direction']} NOT SENT — missing: {', '.join(missing)}")
-                    continue
+                if signal:
+                    cond = ENGINE.evaluate_conditions(df_closed, bias_h4, bias_h1)
+                    side = cond["long" if signal["direction"] == "LONG" else "short"]
+                    score, reasons = side["met_count"], [c["name"] for c in side["conditions"] if c["met"]]
+                    if not side["passed"]:
+                        missing = [c["name"] for c in side["conditions"] if not c["met"]]
+                        print(f"[Scanner] {pair} {signal['direction']} ICT NOT SENT — missing: {', '.join(missing)}")
+                        signal = None
+
+                # ZTC/SR model: Support & Resistance Breakout + Retracement (Point A/B,
+                # clean 3-candle impulse without FVG, pullback retest) — same hard gate:
+                # every condition + H4 bias aligned + RR >= 2.
+                if not signal:
+                    sr = SR_ENGINE.evaluate(df_closed, bias_h4, pair, timeframe)
+                    for sname in ("long", "short"):
+                        sside = sr[sname]
+                        if sside["passed"] and sside["signal"]:
+                            signal = sside["signal"]
+                            score, reasons = 5, [c["name"] for c in sside["conditions"] if c["met"]]
+                            print(f"[Scanner] {pair} SR SETUP level={signal.get('sr_level')}")
+                            break
+                    if not signal:
+                        time.sleep(1)
+                        continue
                 signal["score"] = score
                 signal["reasons"] = reasons
 
@@ -469,8 +486,10 @@ async def analyze(pair: str = "XAUUSD", timeframe: str = "1h"):
         return ENGINE.analyze(d_).get("obs_valid") or {"bullish": None, "bearish": None}
     a["obs_htf"] = {"1h": _obs("1h"), "4h": _obs("4h")}
     cond = ENGINE.evaluate_conditions(df, bh4, bh1)
+    sr = SR_ENGINE.evaluate(df, bh4, canonical, timeframe)
     return {"pair": canonical, "timeframe": timeframe, "analysis": a, "signal": sig,
             "conditions": {"long": cond["long"], "short": cond["short"]},
+            "sr_conditions": sr,
             "bias_h4": bh4, "bias_h1": bh1}
 
 
