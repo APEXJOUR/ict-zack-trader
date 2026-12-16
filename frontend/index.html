@@ -996,7 +996,7 @@ function startWS(){
   try{
     ws=new WebSocket(WS_URL);
     ws.onopen=()=>{ ws.send(JSON.stringify({pair, timeframe:tf})); };
-    ws.onmessage=ev=>{ try{ const d=JSON.parse(ev.data); if(d.type==='ticker'&&d.price!=null){ lastPrice=d.price; $('hdrPrice').textContent=d.pair+' '+fmt(d.price,decFor(d.pair)); if(d.pair===pair){ $('chartPrice').textContent=fmt(d.price,decFor(pair)); } } }catch(e){} };
+    ws.onmessage=ev=>{ try{ const d=JSON.parse(ev.data); if(d.type==='ticker'&&d.price!=null){ lastPrice=d.price; $('hdrPrice').textContent=d.pair+' '+fmt(d.price,decFor(d.pair)); if(d.pair===pair){ $('chartPrice').textContent=fmt(d.price,decFor(pair)); /* Incremental update: patch forming candle only, no full redraw/reload */ if(typeof candles!=='undefined'&&candles.length&&live){ const lc=candles[candles.length-1]; lc.c=d.price; lc.h=Math.max(lc.h,d.price); lc.l=Math.min(lc.l,d.price); drawChart(); } } } }catch(e){} };
     ws.onclose=()=>{ clearTimeout(wsTimer); wsTimer=setTimeout(startWS,4000); };
     ws.onerror=()=>{ try{ws.close()}catch(e){} };
   }catch(e){}

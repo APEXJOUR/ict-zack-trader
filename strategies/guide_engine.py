@@ -395,7 +395,19 @@ class GuideEngine:
                            "context_waived": bool(hit.get("context_waived"))})
             i = exit_i + 1
         wins = sum(1 for t in trades if t["outcome"] == "WIN")
+        gross_w = sum(t["pnl_r"] for t in trades if t["pnl_r"] > 0)
+        gross_l = abs(sum(t["pnl_r"] for t in trades if t["pnl_r"] < 0))
+        # equity curve in R -> max drawdown (peak-to-trough)
+        eq, peak, max_dd = 0.0, 0.0, 0.0
+        for t in trades:
+            eq += t["pnl_r"]
+            peak = max(peak, eq)
+            max_dd = max(max_dd, peak - eq)
+        net = sum(t["pnl_r"] for t in trades)
         return {"trades": trades, "total": len(trades),
                 "win_rate": round(100.0 * wins / len(trades), 1) if trades else 0.0,
-                "net_r": round(sum(t["pnl_r"] for t in trades), 2),
+                "profit_factor": round(gross_w / gross_l, 2) if gross_l > 0 else None,
+                "max_drawdown_r": round(max_dd, 2),
+                "expectancy_r": round(net / len(trades), 3) if trades else 0.0,
+                "net_r": round(net, 2),
                 "daily_cut_r": -2.0}

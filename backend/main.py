@@ -250,6 +250,11 @@ def scan_loop():
 
                 scan_state["pairs_scanned"] += 1
 
+                # Freshness Check: stale feed (outage) -> skip pair this round
+                if not DataFeed.data_is_fresh(df, timeframe):
+                    print(f"[Scanner] {pair} SKIPPED — stale data (freshness gate)")
+                    continue
+
                 # Closed candles only (drop the still-forming last candle — no repaint)
                 df_closed = df.iloc[:-1] if len(df) > 31 else df
 
@@ -386,11 +391,21 @@ async def websocket_endpoint(ws: WebSocket):
                     pass
             except asyncio.TimeoutError:
                 pass
-            df = await asyncio.to_thread(FEED.fetch_ohlcv, pair, tf, 5)
-            price = float(df["close"].iloc[-1]) if df is not None and not df.empty else None
+            tick = await asyncio.to_thread(FEED.tick, pair)
+            fresh = None
+            price = None
+            if tick:
+                from mt5_feed import MT5Feed as _M5
+                fresh = _M5.is_fresh(tick)
+                price = (tick["bid"] + tick["ask"]) / 2 if tick.get("bid") else None
+            if price is None:
+                df = await asyncio.to_thread(FEED.fetch_ohlcv, pair, tf, 5)
+                price = float(df["close"].iloc[-1]) if df is not None and not df.empty else None
             await ws.send_json({"type": "ticker", "pair": pair, "timeframe": tf, "price": price,
+                                "tick": tick, "fresh": fresh,
+                                "source": "MT5" if tick else "web",
                                 "timestamp": datetime.now().strftime("%H:%M:%S")})
-            await asyncio.sleep(3)
+            await asyncio.sleep(1)
     except WebSocketDisconnect:
         manager.disconnect(ws)
     except Exception:
@@ -420,6 +435,7 @@ def get_status():
         "risk_pct": float(s.get("risk_pct", 1.0) or 1.0),
         "balance": float(s.get("balance", 10000.0) or 10000.0),
         "max_daily_loss_pct": float(s.get("max_daily_loss_pct", 3.0) or 3.0),
+        "data_source": FEED.mt5_status(),
         "manual_bias": _manual_bias(s),
         "killzone_only": _killzone_only(s),
         "time_mode": _time_mode(s),
@@ -588,6 +604,37 @@ async def guide_backtest(pair: str = "XAUUSD", timeframe: str = "15m", bias: str
                                   time_mode=_time_mode(s))
     res["pair"], res["timeframe"], res["engine"] = canonical, timeframe, "Guide 6 Confirmations"
     return res
+
+
+@app.get("/api/lot-size")
+def lot_size(balance: float = 10000, risk_pct: float = 1.0, entry: float = 0, sl: float = 0,
+             contract_size: float = 100.0, lot_step: float = 0.01):
+    """Dynamic lot by risk % (spec §5): XAUUSD contract≈100, EURUSD≈100000, NAS100≈1."""
+    from orchestrator import lot_size as _lot
+    return _lot(balance, risk_pct, entry, sl, contract_size, lot_step)
+
+
+@app.get("/api/orchestrate")
+async def orchestrate(pair: str = "XAUUSD", timeframe: str = "15m"):
+    """LangGraph/LangChain-ready orchestrator: 6-step sequence -> structured JSON decision."""
+    from orchestrator import run_orchestrator
+    canonical = normalize_symbol(pair)
+    df = await asyncio.to_thread(FEED.fetch_ohlcv, canonical, timeframe, 300)
+    if df is None or df.empty:
+        return {"pair": canonical, "error": "No data", "decision": "WAIT"}
+    s = _settings()
+    return await asyncio.to_thread(run_orchestrator, PIPELINE, df,
+                                   manual_bias=_manual_bias(s), bias_auto=_bias_h4(canonical),
+                                   pair=canonical, timeframe=timeframe,
+                                   killzone_only=_killzone_only(s),
+                                   df_h1=FEED.fetch_ohlcv(canonical, "1h", 200),
+                                   df_h4=FEED.fetch_ohlcv(canonical, "4h", 200),
+                                   time_mode=_time_mode(s))
+
+
+def _bias_h4(canonical):
+    d_ = FEED.fetch_ohlcv(canonical, "4h", 200)
+    return ENGINE.analyze(d_)["bias"] if d_ is not None and not d_.empty else "NEUTRAL"
 
 
 @app.post("/api/telegram/test")

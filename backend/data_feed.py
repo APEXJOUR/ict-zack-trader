@@ -1,6 +1,13 @@
+import os
 import time
 import threading
+from datetime import datetime, timezone
 import pandas as pd
+
+try:
+    from mt5_feed import MT5Feed
+except Exception:
+    MT5Feed = None
 
 try:
     import ccxt
@@ -124,6 +131,40 @@ class DataFeed:
                     self.exchange = None
         self._cache = {}
         self._lock = threading.Lock()
+        # MT5 primary source when available: DATA_SOURCE=mt5|auto|web (default auto)
+        self.data_source = os.getenv("DATA_SOURCE", "auto").lower()
+        self.mt5 = None
+        if MT5Feed is not None and self.data_source in ("auto", "mt5"):
+            try:
+                m = MT5Feed()
+                if m.available():
+                    self.mt5 = m
+            except Exception:
+                self.mt5 = None
+
+    def mt5_status(self):
+        return {"source_env": self.data_source, "mt5_active": self.mt5 is not None}
+
+    def tick(self, symbol):
+        """Live MT5 tick {bid,ask,spread,time_msc} or None (freshness-checked upstream)."""
+        if self.mt5 is None:
+            return None
+        return self.mt5.tick(normalize_symbol(symbol))
+
+    @staticmethod
+    def data_is_fresh(df, timeframe="15m"):
+        """Freshness gate for closed-candle analysis: last candle must not be
+        absurdly old (feed outage guard). Tolerance = 4×TF + 60min buffer."""
+        if df is None or len(df) == 0 or "timestamp" not in df:
+            return False
+        try:
+            last = pd.to_datetime(df["timestamp"]).iloc[-1]
+            if getattr(last, "tzinfo", None) is not None:
+                last = last.tz_localize(None)
+            age_min = (datetime.now(timezone.utc).replace(tzinfo=None) - last).total_seconds() / 60.0
+            return age_min <= 4 * TF_MIN.get(timeframe, 15) + 60
+        except Exception:
+            return True
 
     # ---------- public ----------
     def fetch_ohlcv(self, symbol, timeframe="1h", limit=200):
@@ -137,6 +178,15 @@ class DataFeed:
 
         source, raw = SYMBOLS.get(canonical, (None, canonical))
         df = None
+        # MT5 primary (spec): live broker data first, web fallback below
+        if self.mt5 is not None:
+            df = self.mt5.fetch_ohlcv(canonical, tf, limit)
+            if df is not None and not df.empty:
+                df = self._clean(df, limit)
+                with self._lock:
+                    self._cache[key] = (time.time(), df.copy())
+                return df
+            df = None
         if source == "binance" and self.exchange is not None:
             df = self._ccxt(raw, tf, limit)
             if df is None or df.empty:
