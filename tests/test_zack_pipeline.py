@@ -18,6 +18,8 @@ def _setup(last_ts_killzone=True):
         add(base, base + 1.2, base - 1.2, base + (0.6 if i % 4 in (1, 2) else -0.6))
     # SSL sweep at idx40: wick spikes to 98, closes back above the pool (~101.8)
     rows[40] = (103.0, 104.0, 98.0, 102.5)
+    # early range spike: lifts the dealing-range high so EQ > entry (DISCOUNT)
+    rows[10] = (103.0, 120.0, 102.0, 103.0)
     add(104, 105.5, 103.5, 104.5)   # 50
     add(104.5, 106, 104, 105)       # 51
     add(105, 106.5, 104.5, 105.5)   # 52
@@ -31,10 +33,10 @@ def _setup(last_ts_killzone=True):
     add(111.5, 114, 111, 113.5)     # 60  breakout 3 (no FVG)
     add(113.5, 115, 112.5, 114.5)   # 61
     add(114.5, 116, 113.5, 115.5)   # 62
-    add(108.2, 110.5, 107.4, 108.8) # 63  pullback retest + rejection
-    add(108.5, 109, 106.2, 106.8)   # 64  drift down (DISCOUNT)
-    add(106.8, 107.5, 106.0, 106.6) # 65
-    add(106.6, 107.2, 105.8, 106.5) # 66  last close 106.5 < EQ 107 -> DISCOUNT
+    add(108.2, 110.5, 107.4, 108.8) # 63  pullback retest + rejection (entry 108.8)
+    add(108.8, 109.2, 108.0, 108.6) # 64  stays near entry (live validity)
+    add(108.6, 109.0, 108.1, 108.5) # 65
+    add(108.5, 108.9, 108.2, 108.4) # 66  last 108.4 < EQ (120+98)/2=109 -> DISCOUNT
     df = pd.DataFrame(rows, columns=["open", "high", "low", "close"])
     df["volume"] = 100.0
     start = "2026-12-07 15:15" if last_ts_killzone else "2026-12-07 10:30"  # ends Tue 03:00 UTC (Asia)

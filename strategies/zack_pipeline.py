@@ -259,6 +259,21 @@ class ZackPipelineEngine:
                     "Stage3 MSS/CISD",
                     f"Stage4 SR pullback @ level {sig.get('sr_level')}",
                 ]
+                # LIVE validity gate: the entry must still exist NOW.
+                # - price must not have drifted adversely >25% of the risk away
+                #   from entry (the setup already ran without us), and
+                # - SL width must be sane vs the STRUCTURE range: risk may not
+                #   exceed 35% of the dealing range (hi-lo) — a 36pt SL on a
+                #   50pt range (that XAUUSD signal) is absurd; a 3pt SL inside
+                #   a 22pt range is fine.
+                risk_live = abs(float(sig["entry"]) - float(sig["sl"])) or 0.0
+                adverse = max(0.0, (price - float(sig["entry"])) if not bullish else (float(sig["entry"]) - price))
+                range_live = hi - lo
+                if risk_live <= 0 or adverse > 0.25 * risk_live or (range_live > 0 and risk_live > 0.35 * range_live):
+                    conds[3]["detail"] += (f" | STALE/WIDE live: price {price:.4g} vs entry {sig['entry']} "
+                                            f"(adverse {adverse:.4g}, risk {risk_live:.4g})")
+                    passed = False
+                    sig = None
             result[direction] = {"conditions": conds, "met_count": met,
                                  "passed": passed, "s1_waived": bool(passed and not conds[0]["met"]),
                                  "signal": sig}

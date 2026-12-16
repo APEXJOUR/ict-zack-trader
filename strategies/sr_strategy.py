@@ -144,9 +144,10 @@ class SRBreakoutEngine:
                     continue
                 # At this point impulse exists by construction and is FVG-clean
                 m = self._find_pullback(df, level, k + 2, bullish=bullish, tol=tol)
-                # Freshness: the pullback rejection must be among the last closed
-                # candles (not the still-forming one) — an old retest is expired.
-                if m is not None and not (len(df) - 5 <= m <= len(df) - 2):
+                # Freshness (LIVE rule): the pullback rejection must be within the
+                # last 3 closed candles — older retests are expired, the entry
+                # price no longer exists in the live market.
+                if m is not None and not (len(df) - 4 <= m <= len(df) - 2):
                     m = None
                 if m is None:
                     if best is None:
