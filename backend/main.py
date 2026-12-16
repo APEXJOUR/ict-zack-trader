@@ -637,6 +637,22 @@ def _bias_h4(canonical):
     return ENGINE.analyze(d_)["bias"] if d_ is not None and not d_.empty else "NEUTRAL"
 
 
+@app.get("/api/mt5-sync")
+async def mt5_sync(symbol: str = "XAUUSD", chart_price: float = None, chart_ts_utc: int = None,
+                   timeframe: str = "5m"):
+    """Chart <-> MT5 sync check: tick freshness (<=1.5s) + chart price vs MT5 bid diff.
+    synced=False with reason when MT5 terminal is not connected (web fallback mode)."""
+    from mt5_feed import sync_and_diff_price
+    canonical = normalize_symbol(symbol)
+    if chart_price is None:
+        p = await asyncio.to_thread(FEED.latest_price, canonical)
+        chart_price = p
+    if chart_ts_utc is None:
+        import time as _t
+        chart_ts_utc = int(_t.time())
+    return await asyncio.to_thread(sync_and_diff_price, canonical, chart_price, chart_ts_utc, timeframe)
+
+
 @app.post("/api/telegram/test")
 def test_telegram():
     notifier = TelegramNotifier()

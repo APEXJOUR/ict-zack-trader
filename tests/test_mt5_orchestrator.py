@@ -48,6 +48,33 @@ def test_orchestrator_structured_json():
     assert d["sides"]["long"]["core_steps_2_5_6_met"] is True
 
 
+def test_compute_sync_freshness_and_diff():
+    from mt5_feed import compute_sync
+    now = 1_700_000_000
+    base = dict(symbol="XAUUSD", bid=3670.0, ask=3670.3, tick_time=now, tick_msc=now * 1000,
+                bar_time=now - 300, bar_close=3669.5, digits=2, point=0.01, server="Broker-Live",
+                now_ts=now)
+    r = compute_sync(**base, chart_price=3670.0, chart_ts_utc=now)
+    assert r["synced"] is True and r["is_fresh"] is True
+    assert r["price_diff_from_bid"] == 0.0 and r["spread_points"] == 30.0
+    assert r["mt5_mid"] == 3670.15 and r["broker_server"] == "Broker-Live"
+    # stale tick > 1.5s -> not fresh, not synced even if price matches
+    r2 = compute_sync(**{**base, "tick_time": now - 5}, chart_price=3670.0)
+    assert r2["is_fresh"] is False and r2["synced"] is False and r2["tick_age_sec"] == 5.0
+    # price drift vs bid -> not synced, diff in points reported
+    r3 = compute_sync(**base, chart_price=3672.0)
+    assert r3["synced"] is False and r3["price_diff_points"] == 200.0
+
+
+def test_sync_and_diff_without_mt5_graceful():
+    from mt5_feed import sync_and_diff_price
+    r = sync_and_diff_price("XAUUSD", chart_price=3670.0)
+    # on a machine without MT5 terminal: graceful reason; with MT5: full dict
+    assert r["synced"] is False or "mt5_bid" in r
+    if not r["synced"]:
+        assert "reason" in r
+
+
 def test_data_is_fresh_gate():
     from data_feed import DataFeed
     fresh = pd.DataFrame({"timestamp": [str(pd.Timestamp.utcnow() - pd.Timedelta(minutes=5))]})
