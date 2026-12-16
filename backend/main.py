@@ -653,6 +653,38 @@ async def mt5_sync(symbol: str = "XAUUSD", chart_price: float = None, chart_ts_u
     return await asyncio.to_thread(sync_and_diff_price, canonical, chart_price, chart_ts_utc, timeframe)
 
 
+@app.get("/api/monitor")
+async def monitor(pair: str = "XAUUSD", timeframe: str = "15m"):
+    """User's MT5-monitor detectors (pure) vs production GuideEngine, on closed
+    candles: same moment, both verdicts side by side."""
+    from strategies.detectors import run_detectors
+    canonical = normalize_symbol(pair)
+
+    def _closed(tf, n):
+        d_ = FEED.fetch_ohlcv(canonical, tf, n)
+        return d_.iloc[:-1] if d_ is not None and len(d_) > 2 else d_
+
+    entry = await asyncio.to_thread(_closed, timeframe, 200)
+    h4 = await asyncio.to_thread(_closed, "4h", 100)
+    d1 = await asyncio.to_thread(_closed, "1d", 30)
+    if entry is None or entry.empty:
+        return {"pair": canonical, "error": "No data"}
+    det = await asyncio.to_thread(run_detectors, entry, h4, d1)
+    s = _settings()
+    pipe = await asyncio.to_thread(PIPELINE.evaluate, entry, manual_bias=_manual_bias(s),
+                                   bias_auto=_bias_h4(canonical), pair=canonical, timeframe=timeframe,
+                                   killzone_only=_killzone_only(s),
+                                   df_h1=FEED.fetch_ohlcv(canonical, "1h", 200),
+                                   df_h4=FEED.fetch_ohlcv(canonical, "4h", 200),
+                                   time_mode=_time_mode(s))
+    return {"pair": canonical, "timeframe": timeframe,
+            "detectors": det,
+            "guide": {"long": {k: pipe["long"][k] for k in ("met_count", "passed")},
+                      "short": {k: pipe["short"][k] for k in ("met_count", "passed")},
+                      "killzone_ny": pipe.get("killzone"), "dop": pipe.get("dop")},
+            "note": "Detectors = user MT5-monitor logic (UTC KZ). Guide = production 6 confirmations (NY KZ + SR entry)."}
+
+
 @app.post("/api/telegram/test")
 def test_telegram():
     notifier = TelegramNotifier()
