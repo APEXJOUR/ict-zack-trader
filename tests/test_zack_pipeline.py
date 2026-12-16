@@ -57,10 +57,10 @@ def test_pipeline_full_pass_long():
     res = eng.evaluate(df, manual_bias="BULLISH", bias_auto="NEUTRAL",
                        pair="TEST", timeframe="15m", killzone_only=True)
     long = res["long"]
-    assert long["met_count"] == 8, [(c["stage"], c["name"], c["met"], c["detail"]) for c in long["conditions"]]
+    assert long["met_count"] == 4, [(c["stage"], c["name"], c["met"], c["detail"]) for c in long["conditions"]]
     assert long["passed"] is True
     sig = long["signal"]
-    assert sig["direction"] == "LONG" and sig["score"] == 8 and sig["score_total"] == 8
+    assert sig["direction"] == "LONG" and sig["score"] == 4 and sig["score_total"] == 4
     assert sig["risk_reward"] >= 2.0
     assert sig["killzone"] == "London Killzone"
 
@@ -71,7 +71,7 @@ def test_pipeline_neutral_bias_blocks_everything():
     res = eng.evaluate(df, manual_bias="NEUTRAL", bias_auto="BULLISH",
                        pair="TEST", timeframe="15m", killzone_only=True)
     assert res["long"]["passed"] is False and res["long"]["signal"] is None
-    assert res["long"]["met_count"] == 7  # only the bias check fails
+    assert res["long"]["met_count"] == 3  # only condition 1 (Time & Bias) fails
 
 
 def test_pipeline_outside_killzone_blocked():

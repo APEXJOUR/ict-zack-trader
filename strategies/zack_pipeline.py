@@ -1,11 +1,11 @@
 """ZTC 4-Stage strict pipeline (Zac Trades blueprint + SR Breakout doc).
 
-A trade is trusted ONLY when every stage passes, in order:
-  Stage 1 — Time & Bias: institutional killzone (London / NY / Silver Bullet / ORB,
-            UTC), direction aligned with the daily bias (MANUAL BULLISH/BEARISH/
-            NEUTRAL entered by the trader, or AUTO = technical H4 bias), and price
-            in Discount (LONG) / Premium (SHORT) of the dealing range (OTE zone),
-            with a POI confluence (valid Bullish/Bearish OB or FVG) noted.
+A trade is trusted ONLY when all 4 core conditions pass, in order:
+  Stage 1 — Time & Bias (one fused condition): institutional killzone
+            (London / NY / Silver Bullet / ORB, UTC) + direction aligned with the
+            daily bias (MANUAL BULLISH/BEARISH/NEUTRAL entered by the trader, or
+            AUTO = technical H4 bias) + price in Discount (LONG) / Premium
+            (SHORT) of the dealing range (OTE zone).
   Stage 2 — Liquidity Sweep: SSL grab for LONG / BSL grab for SHORT (wick pierces
             the pool, candle closes back on the safe side).
   Stage 3 — MSS / CISD: bullish displacement closing above the last swing high
@@ -96,14 +96,10 @@ class ZackPipelineEngine:
         """Returns {long/short: {stage conditions[8], met_count, passed, signal},
         'killzone': name|None, 'bias_used': ..., 'analysis': {...}}."""
         names = [
-            (1, "Killzone active (London/NY/SilverBullet/ORB)"),
-            (1, "Bias aligned (manual daily bias)"),
-            (1, "Discount/Premium + POI confluence"),
+            (1, "Time & Bias (Killzone + bias + zone)"),
             (2, "Liquidity Sweep (SSL/BSL grab)"),
             (3, "MSS / CISD after sweep"),
-            (4, "Point A/B validated"),
-            (4, "3-candle breakout, NO FVG"),
-            (4, "Pullback retest + rejection (RR>=2)"),
+            (4, "SR Entry — Breakout + Retracement (RR>=2)"),
         ]
 
         def empty_result():
@@ -151,25 +147,28 @@ class ZackPipelineEngine:
             sr_signal = side_sr["signal"]
 
             conds = [{"stage": s, "name": n, "met": False, "detail": ""} for s, n in names]
-            # Stage 1
-            conds[0]["met"] = bool(kz_active)
-            conds[0]["detail"] = (kz if kz_active else f"{last_ts} UTC outside") if killzone_only else "killzone filter OFF"
-            conds[1]["met"] = bias_used == want_bias
-            conds[1]["detail"] = f"{bias_used} ({bias_src})"
+            # Stage 1 — Time & Bias (ONE strong condition): killzone window +
+            # bias alignment + Discount/Premium zone must ALL hold together.
             poi = ""
             if bullish and (valid_obs.get("bullish") or latest_fvg.get("type") == "bullish"):
                 poi = "Bullish OB/FVG"
             if not bullish and (valid_obs.get("bearish") or latest_fvg.get("type") == "bearish"):
                 poi = "Bearish OB/FVG"
             good_zone = zone == ("DISCOUNT" if bullish else "PREMIUM")
-            conds[2]["met"] = good_zone
-            conds[2]["detail"] = f"{zone} EQ {eq:.4g}" + (f" • POI {poi}" if poi else " • no POI")
+            kz_txt = (kz if kz_active else f"outside ({str(last_ts)[:16]} UTC)") if killzone_only else "filter OFF"
+            sub = [
+                ("kz" if kz_active else "NO-KZ", kz_txt),
+                (f"bias {bias_used}", None),
+                (zone, f"EQ {eq:.4g}" + (f" • {poi}" if poi else "")),
+            ]
+            conds[0]["met"] = bool(kz_active) and bias_used == want_bias and good_zone
+            conds[0]["detail"] = " • ".join(x[0] if x[1] is None else f"{x[0]} {x[1]}" for x in sub) + f" ({bias_src})"
 
             # Stage 2 — sweep
             sw = self._sweep(df, bullish, swings)
             if sw:
-                conds[3]["met"] = True
-                conds[3]["detail"] = f"{'SSL' if bullish else 'BSL'} {sw[1]:.4g} @{str(df['timestamp'].iloc[sw[0]])[:16]}"
+                conds[1]["met"] = True
+                conds[1]["detail"] = f"{'SSL' if bullish else 'BSL'} {sw[1]:.4g} @{str(df['timestamp'].iloc[sw[0]])[:16]}"
 
             # Stage 3 — MSS/CISD: SR impulse displacement, or close beyond last swing
             pool_kind = "H" if bullish else "L"
@@ -194,25 +193,25 @@ class ZackPipelineEngine:
                 # strict order: sweep must not be after the setup completes --
                 # the SR pullback is fresh (last candles) so any sweep in window precedes it
                 mss_detail = mss_detail or "impulse displacement"
-            conds[4]["met"] = bool(mss and sw)
-            conds[4]["detail"] = mss_detail if mss else "no shift after sweep"
+            conds[2]["met"] = bool(mss and sw)
+            conds[2]["detail"] = mss_detail if mss else "no shift after sweep"
 
-            # Stage 4 — from SR engine (Point A/B, breakout, pullback)
-            conds[5]["met"] = bool(sr_conds[0]["met"] and sr_conds[1]["met"])
-            conds[5]["detail"] = sr_conds[0]["detail"]
-            conds[6]["met"] = bool(sr_conds[2]["met"] and sr_conds[3]["met"])
-            conds[6]["detail"] = sr_conds[2]["detail"]
-            conds[7]["met"] = bool(sr_conds[4]["met"] and sr_signal is not None)
-            conds[7]["detail"] = sr_conds[4]["detail"]
+            # Stage 4 — SR mechanical entry (Point A/B + clean 3-candle breakout
+            # + fresh pullback retest with RR>=2), all in one strong condition.
+            conds[3]["met"] = bool(sr_conds[0]["met"] and sr_conds[1]["met"]
+                                   and sr_conds[2]["met"] and sr_conds[3]["met"]
+                                   and sr_conds[4]["met"] and sr_signal is not None)
+            conds[3]["detail"] = (f"level {sr_signal.get('sr_level')} • A/B ✓ breakout ✓ pullback ✓"
+                                  if conds[3]["met"] else sr_conds[4]["detail"] or "no SR setup")
 
             met = sum(1 for c in conds if c["met"])
             passed = met == len(conds) and sr_signal is not None
             sig = None
             if passed:
                 sig = dict(sr_signal)
-                sig["strategy_name"] = "ZTC Pipeline 4-Stage — Sweep/MSS + SR Breakout"
-                sig["score"] = 8
-                sig["score_total"] = 8
+                sig["strategy_name"] = "ZTC Pipeline — 4 Conditions (Time&Bias / Sweep / MSS / SR Entry)"
+                sig["score"] = 4
+                sig["score_total"] = 4
                 sig["killzone"] = kz if killzone_only else "OFF"
                 sig["bias_used"] = bias_used
                 sig["reasons"] = [

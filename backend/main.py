@@ -200,7 +200,7 @@ def scan_loop():
     print("[Scanner] Started — 24/7 mode" + (" (ONE-SHOT)" if ONESHOT else ""))
     try:
         if notifier.is_configured() and not ONESHOT:
-            notifier.send_message("🟢 *SMCTERMINAL Scanner ON* — 24/7 scan started. ZTC Pipeline: only trades passing Killzone+Bias, Sweep, MSS/CISD and SR Breakout entry (8/8) will be sent here. No Sweep = No Trade.")
+            notifier.send_message("🟢 *SMCTERMINAL Scanner ON* — 24/7 scan started. ZTC Pipeline (4 conditions): Time&Bias, Sweep, MSS/CISD, SR Entry — only 4/4 trades will be sent here. No Sweep = No Trade.")
     except Exception:
         pass
     while scanner_active:
@@ -248,10 +248,10 @@ def scan_loop():
                 bias_h4 = _bias("4h")
                 bias_h1 = _bias("1h")
 
-                # ZTC STRICT PIPELINE (4 stages, in order): Killzone + manual bias +
-                # Discount/Premium -> Liquidity Sweep -> MSS/CISD -> SR Breakout +
-                # Retracement entry (RR>=2). ALL 8 checks must pass — No Sweep /
-                # No MSS / wrong killzone / bias mismatch = NO Telegram trade.
+                # ZTC PIPELINE — 4 CORE CONDITIONS, in order: (1) Time & Bias
+                # (killzone + bias + zone) -> (2) Liquidity Sweep -> (3) MSS/CISD ->
+                # (4) SR Breakout + Retracement entry (RR>=2). ALL 4 must pass —
+                # No Sweep / No MSS / wrong killzone / bias mismatch = NO trade.
                 manual_bias = _manual_bias(s)
                 kz_only = _killzone_only(s)
                 pipe = PIPELINE.evaluate(df_closed, manual_bias=manual_bias, bias_auto=bias_h4,
@@ -270,10 +270,10 @@ def scan_loop():
                 if not signal:
                     # diagnostic: log best side when close (helps tuning, silent otherwise)
                     best = max(pipe["long"]["met_count"], pipe["short"]["met_count"])
-                    if best >= 6:
+                    if best >= 3:
                         side = pipe["long"] if pipe["long"]["met_count"] >= pipe["short"]["met_count"] else pipe["short"]
                         missing = [c["name"] for c in side["conditions"] if not c["met"]]
-                        print(f"[Scanner] {pair} PIPELINE NOT SENT ({best}/8) — missing: {', '.join(missing)}")
+                        print(f"[Scanner] {pair} PIPELINE NOT SENT ({best}/4) — missing: {', '.join(missing)}")
                     time.sleep(1)
                     continue
                 signal["score"] = score
@@ -304,14 +304,14 @@ def scan_loop():
                            VALUES (?,?,?,?,?,?,?,?,?,?,?,'ACTIVE','PENDING')""",
                         (signal["timestamp"], pair, signal["direction"], signal["entry"], signal["sl"],
                          signal["tp1"], signal["tp2"], signal["risk_reward"], signal.get("timeframe", timeframe),
-                         signal.get("strategy_name", f"ZTC Pipeline (Score {score}/8)"), pos_size))
+                         signal.get("strategy_name", f"ZTC Pipeline (Score {score}/4)"), pos_size))
                     conn.commit()
                     _sent_signal_keys.add(key)
                     if ONESHOT:
                         sent_keys.add("|".join(map(str, key)))
                         _state_save(sent_keys)
                     scan_state["signals_sent"] += 1
-                    print(f"[Scanner] TRUSTED {pair} {signal['direction']} score={score}/8 @ {signal['entry']} ({', '.join(reasons)})")
+                    print(f"[Scanner] TRUSTED {pair} {signal['direction']} score={score}/4 @ {signal['entry']} ({', '.join(reasons)})")
                     try:
                         notifier.send_signal(signal)
                     except Exception as e:
