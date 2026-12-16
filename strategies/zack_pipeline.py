@@ -238,23 +238,30 @@ class ZackPipelineEngine:
                                   if conds[3]["met"] else sr_conds[4]["detail"] or "no SR setup")
 
             met = sum(1 for c in conds if c["met"])
-            passed = met == len(conds) and sr_signal is not None
+            # Acceptance rule (user): S2+S3+S4 are NON-NEGOTIABLE (Sweep + MSS +
+            # SR entry). S1 (Time & Bias) is the ONLY waivable condition —
+            # if S2/S3/S4 all pass, the trade is accepted as 3/4 with a warning.
+            core_ok = conds[1]["met"] and conds[2]["met"] and conds[3]["met"] and sr_signal is not None
+            passed = core_ok  # 4/4 full, or 3/4 with S1 waived
             sig = None
             if passed:
+                s1_ok = conds[0]["met"]
                 sig = dict(sr_signal)
                 sig["strategy_name"] = "ZTC Pipeline — 4 Conditions (Time&Bias / Sweep / MSS / SR Entry)"
-                sig["score"] = 4
+                sig["score"] = 4 if s1_ok else 3
                 sig["score_total"] = 4
+                sig["s1_waived"] = not s1_ok
                 sig["killzone"] = kz if killzone_only else "OFF"
                 sig["bias_used"] = bias_used
                 sig["reasons"] = [
-                    f"Stage1 {sig['killzone']} • bias {bias_used} • {zone}",
+                    f"Stage1 {sig['killzone']} • bias {bias_used} • {zone}" + ("" if s1_ok else " — WAIVED (3/4)"),
                     f"Stage2 sweep {'SSL' if bullish else 'BSL'}",
                     "Stage3 MSS/CISD",
                     f"Stage4 SR pullback @ level {sig.get('sr_level')}",
                 ]
             result[direction] = {"conditions": conds, "met_count": met,
-                                 "passed": passed, "signal": sig}
+                                 "passed": passed, "s1_waived": bool(passed and not conds[0]["met"]),
+                                 "signal": sig}
         result["killzone"] = kz
         result["bias_used"] = bias_used
         result["bias_src"] = bias_src

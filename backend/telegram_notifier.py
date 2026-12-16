@@ -48,7 +48,8 @@ class TelegramNotifier:
             f"🔀 *Pair*: `{signal.get('pair')}`\n"
             f"📊 *Timeframe*: {signal.get('timeframe')}\n"
             f"🎯 *Direction*: {direction_emoji}\n"
-            + (f"⭐ *Conditions*: `{score}/{score_total} ALL MET` ✅ PRO Setup\n" if score else "")
+            + (f"⭐ *Conditions*: `{score}/{score_total} ALL MET` ✅ PRO Setup\n" if score and not signal.get('s1_waived')
+               else "⭐ *Conditions*: `3/4 — S1 WAIVED` ⚠️ (Sweep+MSS+SR met, Time&Bias missing)\n" if signal.get('s1_waived') else "")
             + (f"✔️ *Why*: {', '.join(reasons)}\n" if reasons else "")
             + (f"🕐 *Killzone*: {signal.get('killzone')} • 🧭 *Bias*: {signal.get('bias_used')}\n" if signal.get('killzone') or signal.get('bias_used') else "")
             + f"\n💵 *Entry*: `{signal.get('entry')}`\n"

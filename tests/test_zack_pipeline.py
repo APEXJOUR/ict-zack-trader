@@ -68,13 +68,18 @@ def test_pipeline_full_pass_long():
     assert sig["killzone"] == "London Killzone"
 
 
-def test_pipeline_neutral_bias_blocks_everything():
+def test_pipeline_s1_waived_when_core_met():
+    # S2+S3+S4 (Sweep+MSS+SR entry) are non-negotiable; S1 alone may fail ->
+    # trade accepted as 3/4 with s1_waived flag (NEUTRAL bias fails only S1).
     df = _setup()
     eng = ZackPipelineEngine()
     res = eng.evaluate(df, manual_bias="NEUTRAL", bias_auto="BULLISH",
                        pair="TEST", timeframe="15m", killzone_only=True)
-    assert res["long"]["passed"] is False and res["long"]["signal"] is None
-    assert res["long"]["met_count"] == 3  # only condition 1 (Time & Bias) fails
+    long = res["long"]
+    assert long["met_count"] == 3
+    assert long["passed"] is True and long["s1_waived"] is True
+    assert long["signal"] is not None
+    assert long["signal"]["score"] == 3 and long["signal"]["score_total"] == 4
 
 
 def test_zones_have_validity_flags():
@@ -100,15 +105,16 @@ def test_pipeline_asia_session_passes_time_condition():
     res2 = eng.evaluate(df, manual_bias="BULLISH", bias_auto="BULLISH",
                         pair="TEST", timeframe="15m", killzone_only=True,
                         time_mode="LNY")
-    assert res2["long"]["passed"] is False
+    # LNY mode: only S1 fails (no killzone) -> 3/4 accepted with waiver
+    assert res2["long"]["passed"] is True and res2["long"]["s1_waived"] is True
 
 
-def test_pipeline_outside_killzone_blocked():
+def test_pipeline_outside_killzone_s1_fails_but_34_accepted():
     df = _setup(last_ts_killzone=False)
     eng = ZackPipelineEngine()
     res = eng.evaluate(df, manual_bias="BULLISH", bias_auto="BULLISH",
                        pair="TEST", timeframe="15m", killzone_only=True,
                        time_mode="LNY")
     long = res["long"]
-    assert long["conditions"][0]["met"] is False
-    assert long["passed"] is False
+    assert long["conditions"][0]["met"] is False   # S1 fails (no London/NY)
+    assert long["passed"] is True                   # S2+S3+S4 carry it (3/4)
