@@ -209,7 +209,14 @@ canvas{display:block;width:100%;height:100%}
             </select>
             <div class="text-[10px] text-slate-500 mt-1">الباياس ديال اليوم كتدخلو نتا. السكانر كيخدم غير فـ Killzone + الباياس ملي يكون (Save Settings).</div>
           </div>
-          <label class="flex items-center gap-2 text-sm cursor-pointer"><input id="kzOnly" type="checkbox" checked class="accent-indigo-500 w-4 h-4"> Killzone only (London/NY/Silver Bullet/ORB)</label>
+          <div><label class="lbl">🕐 نمط التوقيت (Sessions)</label>
+            <select id="timeMode" class="inp mt-1">
+              <option value="ALL24">🌍 ALL 24h — التحليل ديما خدام</option>
+              <option value="ASIA_LNY" selected>🌏 Asia + London + NY + Silver Bullet</option>
+              <option value="LNY">🔒 London + NY غير (صارم)</option>
+            </select>
+            <div class="text-[10px] text-slate-500 mt-1">مع ALL24: البوت كيحلل 24h/24h — الشروط الأربعة هي لي كتحكم، ماشي الساعة. حتى فـ آسيا كاين دخلات ممتازة.</div>
+          </div>
           <div><label class="lbl">Entry Price</label><input id="rEntry" type="number" step="any" class="inp mt-1" placeholder="auto = last price" oninput="calcRisk()"></div>
           <div><label class="lbl">Stop Loss Price</label><input id="rSl" type="number" step="any" class="inp mt-1" placeholder="e.g. 2640.5" oninput="calcRisk()"></div>
           <div class="bg-black/35 rounded-xl p-3 border border-white/5 space-y-1 mono text-[13px]">
@@ -784,7 +791,7 @@ async function loadAnalyze(){
     analysis = a; lastSignal = sig;
     renderConditions(d.pipeline_conditions || d.conditions);
     if(d.manual_bias && document.activeElement!==$('manualBias')) $('manualBias').value=d.manual_bias;
-    if(typeof d.killzone_only==='boolean' && document.activeElement!==$('kzOnly')) $('kzOnly').checked=d.killzone_only;
+    if(d.time_mode && document.activeElement!==$('timeMode')) $('timeMode').value=d.time_mode;
     drawChart();
     const bias=a.bias||'NEUTRAL', zone=a.zone||'—';
     $('aBias').textContent=bias; $('aBias').className='font-extrabold mt-1 '+(bias==='BULLISH'?'text-emerald-400':bias==='BEARISH'?'text-red-400':'text-slate-200');
@@ -866,7 +873,7 @@ async function toggleBot(){
 }
 async function saveSettings(){
   try{
-    await api('/settings',{method:'POST', body:JSON.stringify({watchlist:$('watchlist').value, timeframe:$('scanTf').value, risk_pct:$('rPct').value, balance:$('rBalance').value, max_daily_loss_pct:$('rDaily').value, manual_bias:$('manualBias').value, killzone_only:$('kzOnly').checked?'1':'0'})});
+    await api('/settings',{method:'POST', body:JSON.stringify({watchlist:$('watchlist').value, timeframe:$('scanTf').value, risk_pct:$('rPct').value, balance:$('rBalance').value, max_daily_loss_pct:$('rDaily').value, manual_bias:$('manualBias').value, time_mode:$('timeMode').value})});
     toast('Settings saved ✅'); loadTickers();
   }catch(e){ toast('Save failed: '+e.message,false); }
 }

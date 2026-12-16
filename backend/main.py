@@ -82,6 +82,18 @@ def _manual_bias(s=None):
     return v if v in ("BULLISH", "BEARISH", "NEUTRAL", "AUTO") else "AUTO"
 
 
+def _time_mode(s=None):
+    """Session mode: ALL24 (24h analysis, conditions decide) | ASIA_LNY (default,
+    Asia+London+NY) | LNY (strict London/NY only). Legacy killzone_only=0 -> ALL24."""
+    s = s if s is not None else _settings()
+    v = str(s.get("time_mode") or os.getenv("SMC_TIME_MODE") or "").upper().strip()
+    if v in ("ALL24", "ASIA_LNY", "LNY"):
+        return v
+    if not _killzone_only(s):
+        return "ALL24"
+    return "ASIA_LNY"
+
+
 def _killzone_only(s=None):
     """Killzone filter ON by default; OFF only if explicitly disabled
     (setting killzone_only=0 or env SMC_KILLZONE_ONLY=0)."""
@@ -259,7 +271,8 @@ def scan_loop():
                 pipe = PIPELINE.evaluate(df_closed, manual_bias=manual_bias, bias_auto=bias_h4,
                                          pair=pair, timeframe=timeframe, killzone_only=kz_only,
                                          df_h1=FEED.fetch_ohlcv(pair, "1h", 200),
-                                         df_h4=FEED.fetch_ohlcv(pair, "4h", 200))
+                                         df_h4=FEED.fetch_ohlcv(pair, "4h", 200),
+                                         time_mode=_time_mode(s))
                 signal = None
                 score, reasons = 0, []
                 for sname in ("long", "short"):
@@ -407,6 +420,7 @@ def get_status():
         "max_daily_loss_pct": float(s.get("max_daily_loss_pct", 3.0) or 3.0),
         "manual_bias": _manual_bias(s),
         "killzone_only": _killzone_only(s),
+        "time_mode": _time_mode(s),
         "scanner": {**scan_state, "total_signals": total, "active_signals": active,
                     "tp_hits": wins, "sl_hits": losses,
                     "win_rate": round(100 * wins / (wins + losses), 1) if (wins + losses) else 0.0},
@@ -518,13 +532,15 @@ async def analyze(pair: str = "XAUUSD", timeframe: str = "1h"):
                              pair=canonical, timeframe=timeframe,
                              killzone_only=_killzone_only(s),
                              df_h1=FEED.fetch_ohlcv(canonical, "1h", 200),
-                             df_h4=FEED.fetch_ohlcv(canonical, "4h", 200))
+                             df_h4=FEED.fetch_ohlcv(canonical, "4h", 200),
+                             time_mode=_time_mode(s))
     return {"pair": canonical, "timeframe": timeframe, "analysis": a, "signal": sig,
             "conditions": {"long": cond["long"], "short": cond["short"]},
             "sr_conditions": sr,
             "pipeline_conditions": {"long": pipe["long"], "short": pipe["short"]},
             "manual_bias": _manual_bias(s), "bias_used": pipe.get("bias_used"),
             "killzone": pipe.get("killzone"), "killzone_only": _killzone_only(s),
+            "time_mode": _time_mode(s),
             "bias_h4": bh4, "bias_h1": bh1}
 
 

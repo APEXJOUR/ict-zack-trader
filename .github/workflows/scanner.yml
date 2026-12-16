@@ -61,6 +61,8 @@ jobs:
           # BULLISH | BEARISH | NEUTRAL). Empty = AUTO (technical H4 bias).
           MANUAL_BIAS: ${{ vars.MANUAL_BIAS }}
           SMC_KILLZONE_ONLY: ${{ vars.SMC_KILLZONE_ONLY }}
+          # Session mode: ALL24 (24h) | ASIA_LNY (default) | LNY (strict)
+          SMC_TIME_MODE: ${{ vars.SMC_TIME_MODE }}
           DEFAULT_WATCHLIST: XAUUSD,BTC/USDT,ETH/USDT,SOL/USDT,EURUSD,GBPUSD,USDJPY,NAS100,US30,WTI
         run: python run_once.py
 

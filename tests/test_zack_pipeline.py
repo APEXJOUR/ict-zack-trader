@@ -37,7 +37,7 @@ def _setup(last_ts_killzone=True):
     add(106.6, 107.2, 105.8, 106.5) # 66  last close 106.5 < EQ 107 -> DISCOUNT
     df = pd.DataFrame(rows, columns=["open", "high", "low", "close"])
     df["volume"] = 100.0
-    start = "2026-12-07 15:15" if last_ts_killzone else "2026-12-07 03:15"
+    start = "2026-12-07 15:15" if last_ts_killzone else "2026-12-07 10:30"  # ends Tue 03:00 UTC (Asia)
     df["timestamp"] = pd.date_range(start, periods=len(df), freq="15min").astype(str)
     return df
 
@@ -48,8 +48,10 @@ def test_killzone_windows():
     assert kz("2026-12-08 13:00") == "New York Killzone"
     assert kz("2026-12-08 15:30") == "Silver Bullet"
     assert kz("2026-12-08 07:05") == "ORB (Open Range)"
-    assert kz("2026-12-08 03:00") is None
-    assert kz("2026-12-12 08:00") is None  # Saturday
+    assert kz("2026-12-08 03:00") == "Asia Killzone"          # Asia session counts
+    assert kz("2026-12-08 03:00", "LNY") is None               # strict L/NY only
+    assert kz("2026-12-08 18:00", "ALL24") == "Off-hours (24h)"  # 24h mode: always on
+    assert kz("2026-12-12 08:00") is None  # Saturday (modes except ALL24)
 
 
 def test_pipeline_full_pass_long():
@@ -85,11 +87,28 @@ def test_zones_have_validity_flags():
         assert z["top"] >= z["bottom"]
 
 
+def test_pipeline_asia_session_passes_time_condition():
+    #_last candle at 03:00 UTC (Asia) — with ASIA_LNY the time part passes;
+    # with LNY it must fail. (Bias/zone/sweep/MSS/SR setup identical.)
+    df = _setup(last_ts_killzone=False)
+    eng = ZackPipelineEngine()
+    res = eng.evaluate(df, manual_bias="BULLISH", bias_auto="BULLISH",
+                       pair="TEST", timeframe="15m", killzone_only=True,
+                       time_mode="ASIA_LNY")
+    assert res["killzone"] == "Asia Killzone"
+    assert res["long"]["passed"] is True
+    res2 = eng.evaluate(df, manual_bias="BULLISH", bias_auto="BULLISH",
+                        pair="TEST", timeframe="15m", killzone_only=True,
+                        time_mode="LNY")
+    assert res2["long"]["passed"] is False
+
+
 def test_pipeline_outside_killzone_blocked():
     df = _setup(last_ts_killzone=False)
     eng = ZackPipelineEngine()
     res = eng.evaluate(df, manual_bias="BULLISH", bias_auto="BULLISH",
-                       pair="TEST", timeframe="15m", killzone_only=True)
+                       pair="TEST", timeframe="15m", killzone_only=True,
+                       time_mode="LNY")
     long = res["long"]
     assert long["conditions"][0]["met"] is False
     assert long["passed"] is False

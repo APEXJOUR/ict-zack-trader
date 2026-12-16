@@ -32,21 +32,41 @@ class ZackPipelineEngine:
 
     # ---------------- helpers ----------------
     @staticmethod
-    def killzone_at(ts):
-        """Institutional window at timestamp ts (treated as UTC). None outside."""
+    def killzone_at(ts, mode="ASIA_LNY"):
+        """Institutional session at timestamp ts (treated as UTC).
+
+        modes:
+          ALL24      -> always an active session (24h analysis; the 4 conditions
+                        decide, not the clock): Asia / London / NY / Silver Bullet
+          ASIA_LNY   -> Asia + London + NY Killzones + Silver Bullet + ORB (default)
+          LNY        -> London + NY Killzones + Silver Bullet + ORB only
+        """
         try:
             t = pd.Timestamp(ts)
         except Exception:
             return None
         if getattr(t, "tzinfo", None) is not None:
             t = t.tz_convert("UTC").tz_localize(None)
-        if t.weekday() >= 5:  # Sat/Sun: no institutional killzone
-            return None
         h, m = t.hour, t.minute
+        mode = str(mode or "ASIA_LNY").upper()
+        if mode == "ALL24":
+            if 0 <= h < 7:
+                return "Asia Session (24h)"
+            if h == 15:
+                return "Silver Bullet"
+            if 7 <= h < 10:
+                return "London Killzone"
+            if 12 <= h < 15:
+                return "New York Killzone"
+            return "Off-hours (24h)"
+        if t.weekday() >= 5:  # Sat/Sun: no institutional killzone (except ALL24)
+            return None
         if h == 15:
             return "Silver Bullet"
         if (h == 7 and m < 15) or (h == 12 and m < 15):
             return "ORB (Open Range)"
+        if mode != "LNY" and 0 <= h < 7:
+            return "Asia Killzone"
         if 7 <= h < 10:
             return "London Killzone"
         if 12 <= h < 15:
@@ -92,7 +112,8 @@ class ZackPipelineEngine:
 
     # ---------------- main evaluation ----------------
     def evaluate(self, df, manual_bias="AUTO", bias_auto="NEUTRAL", pair="",
-                 timeframe="", killzone_only=True, df_h1=None, df_h4=None):
+                 timeframe="", killzone_only=True, df_h1=None, df_h4=None,
+                 time_mode="ASIA_LNY"):
         # Multi-timeframe roles (each TF respects its job):
         #   H4 (df_h4) -> Daily Bias + Premium/Discount zone (the big picture)
         #   H1 (df_h1) -> Liquidity pools + Sweep detection
@@ -117,7 +138,7 @@ class ZackPipelineEngine:
         df = df.reset_index(drop=True)
         closes = df["close"].tolist()
         last_ts = df["timestamp"].iloc[-1] if "timestamp" in df else None
-        kz = self.killzone_at(last_ts) if killzone_only else self.killzone_at(last_ts) or "disabled"
+        kz = self.killzone_at(last_ts, time_mode) if killzone_only else self.killzone_at(last_ts, time_mode) or "disabled"
         kz_active = (kz != "disabled") if not killzone_only else kz is not None
 
         # Bias: explicit manual (BULLISH/BEARISH/NEUTRAL) wins; AUTO -> technical H4
