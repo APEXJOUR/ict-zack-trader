@@ -383,7 +383,12 @@ async function loadTickers(){
 }
 
 /* ---------- Chart (pure Canvas, no CDN dependency) ---------- */
+let _drawQueued = false;
 function drawChart(){
+  if(_drawQueued) return; _drawQueued = true;
+  requestAnimationFrame(()=>{ _drawQueued = false; drawChartNow(); });
+}
+function drawChartNow(){
   const cv = $('mainChart'); const box = cv.parentElement.getBoundingClientRect();
   const dpr = window.devicePixelRatio||1;
   const W = Math.max(300, box.width-2), H = Math.max(200, box.height-2);
@@ -493,19 +498,34 @@ function drawCandles(ctx,W,H){
     const x1 = fromLocalIdx!=null && fromLocalIdx>=0 ? padL+slot*fromLocalIdx : padL;
     ctx.strokeStyle=color; ctx.setLineDash(dash||[]); ctx.beginPath(); ctx.moveTo(x1,y); ctx.lineTo(padL+w,y); ctx.stroke(); ctx.setLineDash([]);
     tags.push({y, text:label, bg:tagBg||color, fg:'#fff'}); };
-  const localBox = (tStr, top, bottom, label, bullish, isFvg, ce) => {
-    const i=idxOf(tStr); if(i<0) return;
-    const x1=padL+slot*Math.max(0,i-1), x2=Math.min(padL+w, padL+slot*(i+9));
-    const y1=Y(Math.max(top,bottom)), y2=Y(Math.min(top,bottom)); if(y2<padT-4||y1>padT+priceH+4) return;
-    ctx.fillStyle = bullish?'rgba(8,153,129,.18)':'rgba(242,54,69,.18)'; ctx.fillRect(x1,y1,x2-x1,Math.max(3,y2-y1));
-    ctx.strokeStyle = bullish?'#089981':'#f23645'; ctx.lineWidth=1.2; ctx.strokeRect(x1,y1,x2-x1,Math.max(3,y2-y1)); ctx.lineWidth=1;
-    if(isFvg && ce!=null){ const yc=Y(ce); ctx.strokeStyle='rgba(255,255,255,.55)'; ctx.setLineDash([3,3]);
-      ctx.beginPath(); ctx.moveTo(x1,yc); ctx.lineTo(x2,yc); ctx.stroke(); ctx.setLineDash([]); }
+  /* Professional zone: solid at origin candle, gradient-fading ray to the right
+     edge (TradingView style). Mitigated zones: faint + short. */
+  const proZone = (z) => {
+    if(!z) return;
+    const i=idxOf(z.timestamp); if(i<0) return;
+    const bullish = z.type==='bullish', isFvg = z.kind==='fvg', mit = z.status==='mitigated';
+    const x1=padL+slot*Math.max(0,i-1);
+    const x2= mit ? Math.min(padL+w, x1 + slot*30) : padL+w;
+    const y1=Y(Math.max(z.top,z.bottom)), y2=Y(Math.min(z.top,z.bottom));
+    if(y2<padT-4||y1>padT+priceH+4) return;
+    const rgb = bullish?'8,153,129':'242,54,69';
+    const g = ctx.createLinearGradient(x1,0,x2,0);
+    if(mit){ g.addColorStop(0,`rgba(${rgb},.07)`); g.addColorStop(1,`rgba(${rgb},0)`); }
+    else { g.addColorStop(0,`rgba(${rgb},.20)`); g.addColorStop(1,`rgba(${rgb},.03)`); }
+    ctx.fillStyle = g; ctx.fillRect(x1,y1,x2-x1,Math.max(3,y2-y1));
+    ctx.strokeStyle = `rgba(${rgb},${mit?.18:.55})`; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y1); ctx.moveTo(x1,y2); ctx.lineTo(x2,y2); ctx.stroke();
+    ctx.strokeStyle = `rgba(${rgb},${mit?.3:.9})`;
+    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x1,y2); ctx.stroke();
+    if(isFvg && z.ce!=null){ const yc=Y(z.ce); ctx.strokeStyle = mit?'rgba(255,255,255,.25)':'rgba(255,255,255,.6)';
+      ctx.setLineDash([3,3]); ctx.beginPath(); ctx.moveTo(x1,yc); ctx.lineTo(x2,yc); ctx.stroke(); ctx.setLineDash([]); }
+    const label = (bullish?'▲ ':'▼ ')+(isFvg?'FVG ':'OB ')+fmt(z.bottom,decFor(pair))+'–'+fmt(z.top,decFor(pair))+(mit?' ·done':'');
     ctx.font='bold 9px Inter, sans-serif'; const tw=ctx.measureText(label).width+8;
     let lx = Math.min(x1, padL+w-tw-2); lx = Math.max(padL+2, lx);
     const ly = isFvg ? Math.max(padT, y1-13) : Math.min(padT+priceH-13, y2+3);
+    ctx.globalAlpha = mit? .55 : 1;
     ctx.fillStyle = bullish?'#067a66':'#b91c1c'; ctx.beginPath(); ctx.roundRect(lx, ly, tw, 12, 3); ctx.fill();
-    ctx.fillStyle='#fff'; ctx.fillText(label, lx+4, ly+9); ctx.font='11px Inter, sans-serif';
+    ctx.fillStyle='#fff'; ctx.fillText(label, lx+4, ly+9); ctx.globalAlpha=1; ctx.font='11px Inter, sans-serif';
   };
   if(analysis && layers.smc){
     const sws = analysis.swings||[];
@@ -513,10 +533,11 @@ function drawCandles(ctx,W,H){
     if(analysis.equilibrium!=null) ray(analysis.equilibrium, 'rgba(251,191,36,.85)', 'EQ 50%', [6,4], '#92600a', Math.floor(data.length*0.35));
     ray(analysis.bsl, 'rgba(248,113,113,.9)', 'BSL', [2,3], '#991b1b', lastH?idxOf(lastH.t):null);
     ray(analysis.ssl, 'rgba(52,211,153,.9)', 'SSL', [2,3], '#065f46', lastL?idxOf(lastL.t):null);
-    const f=analysis.latest_fvg;
-    if(f) localBox(f.timestamp, f.top, f.bottom, (f.type==='bullish'?'▲ FVG ':'▼ FVG ')+fmt(f.bottom,decFor(pair))+'–'+fmt(f.top,decFor(pair)), f.type==='bullish', true, f.ce);
-    const ob=analysis.latest_ob;
-    if(ob) localBox(ob.timestamp, ob.high, ob.low, (String(ob.type).includes('bullish')?'▲ OB ':'▼ OB ')+fmt(ob.low,decFor(pair))+'–'+fmt(ob.high,decFor(pair)), String(ob.type).includes('bullish'), false, null);
+    const zones = analysis.zones && analysis.zones.length ? analysis.zones : [
+      analysis.latest_fvg && {...analysis.latest_fvg, kind:'fvg', top:analysis.latest_fvg.top, bottom:analysis.latest_fvg.bottom, status:'valid'},
+      analysis.latest_ob && {timestamp:analysis.latest_ob.timestamp, top:analysis.latest_ob.high, bottom:analysis.latest_ob.low, ce:null, kind:'ob', status:'valid', type:String(analysis.latest_ob.type).includes('bullish')?'bullish':'bearish'},
+    ].filter(Boolean);
+    zones.slice(0,6).forEach(proZone);
     /* HTF valid OBs (1H/4H): Bullish green / Bearish red dashed zones at their real time */
     const TFMIN={'1m':1,'5m':5,'15m':15,'1h':60,'4h':240,'1d':1440};
     const cTime = s => Date.parse(String(s).slice(0,16).replace(' ','T'));

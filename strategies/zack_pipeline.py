@@ -92,7 +92,11 @@ class ZackPipelineEngine:
 
     # ---------------- main evaluation ----------------
     def evaluate(self, df, manual_bias="AUTO", bias_auto="NEUTRAL", pair="",
-                 timeframe="", killzone_only=True):
+                 timeframe="", killzone_only=True, df_h1=None, df_h4=None):
+        # Multi-timeframe roles (each TF respects its job):
+        #   H4 (df_h4) -> Daily Bias + Premium/Discount zone (the big picture)
+        #   H1 (df_h1) -> Liquidity pools + Sweep detection
+        #   Entry TF (df) -> MSS/CISD + SR mechanical entry (the trigger)
         """Returns {long/short: {stage conditions[8], met_count, passed, signal},
         'killzone': name|None, 'bias_used': ..., 'analysis': {...}}."""
         names = [
@@ -121,11 +125,14 @@ class ZackPipelineEngine:
         bias_used = mb if mb in ("BULLISH", "BEARISH", "NEUTRAL") else str(bias_auto or "NEUTRAL").upper()
         bias_src = "manual" if mb in ("BULLISH", "BEARISH", "NEUTRAL") else "auto-H4"
 
-        # Dealing range zone (last N candles)
-        win = df.tail(self.range_lookback)
+        # Dealing range zone: H4 frame decides (big picture); fallback entry TF.
+        price = float(closes[-1])
+        zone_src = "H4"
+        win = df_h4.tail(self.range_lookback) if (df_h4 is not None and len(df_h4) >= 30) else df.tail(self.range_lookback)
+        if df_h4 is None or len(df_h4) < 30:
+            zone_src = timeframe or "entry"
         hi, lo = float(win["high"].max()), float(win["low"].min())
         eq = (hi + lo) / 2.0
-        price = float(closes[-1])
         zone = "DISCOUNT" if price < eq else ("PREMIUM" if price > eq else "EQUILIBRIUM")
 
         analysis = self.ict.analyze(df)
@@ -159,16 +166,21 @@ class ZackPipelineEngine:
             sub = [
                 ("kz" if kz_active else "NO-KZ", kz_txt),
                 (f"bias {bias_used}", None),
-                (zone, f"EQ {eq:.4g}" + (f" • {poi}" if poi else "")),
+                (zone, f"EQ{zone_src} {eq:.4g}" + (f" • {poi}" if poi else "")),
             ]
             conds[0]["met"] = bool(kz_active) and bias_used == want_bias and good_zone
             conds[0]["detail"] = " • ".join(x[0] if x[1] is None else f"{x[0]} {x[1]}" for x in sub) + f" ({bias_src})"
 
-            # Stage 2 — sweep
-            sw = self._sweep(df, bullish, swings)
+            # Stage 2 — sweep: H1 frame decides liquidity (fallback entry TF)
+            sw_df, sw_swings, sw_src = df, swings, timeframe or "entry"
+            if df_h1 is not None and len(df_h1) >= 60:
+                sw_df = df_h1.reset_index(drop=True)
+                sw_swings = self._swings(sw_df)
+                sw_src = "H1"
+            sw = self._sweep(sw_df, bullish, sw_swings)
             if sw:
                 conds[1]["met"] = True
-                conds[1]["detail"] = f"{'SSL' if bullish else 'BSL'} {sw[1]:.4g} @{str(df['timestamp'].iloc[sw[0]])[:16]}"
+                conds[1]["detail"] = f"{sw_src} {'SSL' if bullish else 'BSL'} {sw[1]:.4g} @{str(sw_df['timestamp'].iloc[sw[0]])[:16]}"
 
             # Stage 3 — MSS/CISD: SR impulse displacement, or close beyond last swing
             pool_kind = "H" if bullish else "L"
@@ -185,7 +197,7 @@ class ZackPipelineEngine:
                     mss_detail = f"close beyond swing {lp:.4g}"
             if sw and not mss:
                 # CISD: latest close back across the sweep candle's open (state change)
-                so = float(df["open"].iloc[sw[0]])
+                so = float(sw_df["open"].iloc[sw[0]])
                 if (bullish and price > so) or (not bullish and price < so):
                     mss = True
                     mss_detail = "CISD (close across sweep open)"
@@ -226,5 +238,6 @@ class ZackPipelineEngine:
         result["bias_used"] = bias_used
         result["bias_src"] = bias_src
         result["zone"] = zone
+        result["tf_roles"] = {"bias_zone": "H4", "sweep": "H1", "entry_mss_sr": timeframe or "entry"}
         result["analysis"] = analysis
         return result

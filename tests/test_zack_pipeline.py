@@ -3,6 +3,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pandas as pd
 from strategies.zack_pipeline import ZackPipelineEngine
+from strategies.ict_strategy import ICTStrategyEngine
 
 
 def _setup(last_ts_killzone=True):
@@ -72,6 +73,16 @@ def test_pipeline_neutral_bias_blocks_everything():
                        pair="TEST", timeframe="15m", killzone_only=True)
     assert res["long"]["passed"] is False and res["long"]["signal"] is None
     assert res["long"]["met_count"] == 3  # only condition 1 (Time & Bias) fails
+
+
+def test_zones_have_validity_flags():
+    df = _setup()
+    zones = ICTStrategyEngine().zones(df)
+    assert zones, "zones list empty"
+    for z in zones:
+        assert z["kind"] in ("ob", "fvg")
+        assert z["status"] in ("valid", "mitigated")
+        assert z["top"] >= z["bottom"]
 
 
 def test_pipeline_outside_killzone_blocked():

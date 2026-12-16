@@ -254,8 +254,12 @@ def scan_loop():
                 # No Sweep / No MSS / wrong killzone / bias mismatch = NO trade.
                 manual_bias = _manual_bias(s)
                 kz_only = _killzone_only(s)
+                # Multi-TF roles: H4 = bias/zone, H1 = liquidity sweep,
+                # entry TF = MSS + SR trigger (frames are 8s-cached in the feed).
                 pipe = PIPELINE.evaluate(df_closed, manual_bias=manual_bias, bias_auto=bias_h4,
-                                         pair=pair, timeframe=timeframe, killzone_only=kz_only)
+                                         pair=pair, timeframe=timeframe, killzone_only=kz_only,
+                                         df_h1=FEED.fetch_ohlcv(pair, "1h", 200),
+                                         df_h4=FEED.fetch_ohlcv(pair, "4h", 200))
                 signal = None
                 score, reasons = 0, []
                 for sname in ("long", "short"):
@@ -512,7 +516,9 @@ async def analyze(pair: str = "XAUUSD", timeframe: str = "1h"):
     s = _settings()
     pipe = PIPELINE.evaluate(df, manual_bias=_manual_bias(s), bias_auto=bh4,
                              pair=canonical, timeframe=timeframe,
-                             killzone_only=_killzone_only(s))
+                             killzone_only=_killzone_only(s),
+                             df_h1=FEED.fetch_ohlcv(canonical, "1h", 200),
+                             df_h4=FEED.fetch_ohlcv(canonical, "4h", 200))
     return {"pair": canonical, "timeframe": timeframe, "analysis": a, "signal": sig,
             "conditions": {"long": cond["long"], "short": cond["short"]},
             "sr_conditions": sr,

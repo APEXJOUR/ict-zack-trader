@@ -111,6 +111,53 @@ class ICTStrategyEngine:
                         break
         return obs
 
+    def zones(self, df: pd.DataFrame) -> list:
+        """Chart-ready OB/FVG zones with validity flags (pro rendering):
+        [{kind:'ob'|'fvg', type, top, bottom, ce, timestamp, status:'valid'|'mitigated'}]
+        Latest valid + latest mitigated per direction (max 8)."""
+        if df is None or len(df) < 10:
+            return []
+        out = []
+
+        def c(x):
+            return {k: (str(v) if k == "timestamp" else (self._fmt(v) if isinstance(v, (int, float)) and k != "index" else v))
+                    for k, v in x.items() if k != "index"}
+
+        closes = df["close"].tolist()
+        # OBs
+        ob_seen = {"bullish": {"valid": None, "mitigated": None},
+                   "bearish": {"valid": None, "mitigated": None}}
+        for ob in reversed(self.detect_order_blocks(df)):
+            kind = "bullish" if "bullish" in str(ob["type"]) else "bearish"
+            tail = closes[int(ob["index"]) + 1:]
+            dead = (kind == "bullish" and any(x < ob["low"] for x in tail)) or \
+                   (kind == "bearish" and any(x > ob["high"] for x in tail))
+            slot = "mitigated" if dead else "valid"
+            if ob_seen[kind][slot] is None:
+                ob_seen[kind][slot] = {**c(ob), "kind": "ob", "top": self._fmt(ob["high"]),
+                                      "bottom": self._fmt(ob["low"]), "ce": None, "status": slot,
+                                      "type": kind}
+            if all(v is not None for d in ob_seen.values() for v in d.values()):
+                break
+        for d in ob_seen.values():
+            out += [v for v in d.values() if v]
+        # FVGs
+        fv_seen = {"bullish": {"valid": None, "mitigated": None},
+                   "bearish": {"valid": None, "mitigated": None}}
+        for fv in reversed(self.detect_fvg(df)):
+            kind = fv["type"]
+            tail = closes[int(fv["index"]) + 1:]
+            dead = (kind == "bullish" and any(x < fv["ce"] for x in tail)) or \
+                   (kind == "bearish" and any(x > fv["ce"] for x in tail))
+            slot = "mitigated" if dead else "valid"
+            if fv_seen[kind][slot] is None:
+                fv_seen[kind][slot] = {**c(fv), "kind": "fvg", "status": slot}
+            if all(v is not None for d in fv_seen.values() for v in d.values()):
+                break
+        for d in fv_seen.values():
+            out += [v for v in d.values() if v]
+        return out
+
     @staticmethod
     def _fmt(v):
         v = float(v)
@@ -176,6 +223,7 @@ class ICTStrategyEngine:
             "equal_highs": bool(liq["equal_highs"]), "equal_lows": bool(liq["equal_lows"]),
             "latest_fvg": conv(fvgs[-1]) if fvgs else None,
             "latest_ob": conv(obs[-1]) if obs else None,
+            "zones": self.zones(df),
             "obs_valid": _valid_obs(df),
             "obs_htf": {},
             "price": self._fmt(price),
