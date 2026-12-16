@@ -1,0 +1,231 @@
+"""ZTC 4-Stage strict pipeline (Zac Trades blueprint + SR Breakout doc).
+
+A trade is trusted ONLY when every stage passes, in order:
+  Stage 1 — Time & Bias: institutional killzone (London / NY / Silver Bullet / ORB,
+            UTC), direction aligned with the daily bias (MANUAL BULLISH/BEARISH/
+            NEUTRAL entered by the trader, or AUTO = technical H4 bias), and price
+            in Discount (LONG) / Premium (SHORT) of the dealing range (OTE zone),
+            with a POI confluence (valid Bullish/Bearish OB or FVG) noted.
+  Stage 2 — Liquidity Sweep: SSL grab for LONG / BSL grab for SHORT (wick pierces
+            the pool, candle closes back on the safe side).
+  Stage 3 — MSS / CISD: bullish displacement closing above the last swing high
+            (or the SR impulse itself), after the sweep.
+  Stage 4 — Mechanical entry (SR Breakout + Retracement): Point A on swing-body
+            close, Point B wick validation, 3-candle impulse breakout with NO FVG,
+            fresh pullback retest + rejection. SL beyond the pullback extreme,
+            TP1 >= 2R, TP2 = 3R (handled by SRBreakoutEngine).
+
+No Sweep = No Trade. No MSS = No Trade. RR < 2 = No Trade.
+"""
+import pandas as pd
+
+from strategies.ict_strategy import ICTStrategyEngine
+from strategies.sr_strategy import SRBreakoutEngine
+
+
+class ZackPipelineEngine:
+    def __init__(self, ict=None, sr=None, range_lookback=100, sweep_lookback=60):
+        self.ict = ict or ICTStrategyEngine()
+        self.sr = sr or SRBreakoutEngine()
+        self.range_lookback = range_lookback
+        self.sweep_lookback = sweep_lookback
+
+    # ---------------- helpers ----------------
+    @staticmethod
+    def killzone_at(ts):
+        """Institutional window at timestamp ts (treated as UTC). None outside."""
+        try:
+            t = pd.Timestamp(ts)
+        except Exception:
+            return None
+        if getattr(t, "tzinfo", None) is not None:
+            t = t.tz_convert("UTC").tz_localize(None)
+        if t.weekday() >= 5:  # Sat/Sun: no institutional killzone
+            return None
+        h, m = t.hour, t.minute
+        if h == 15:
+            return "Silver Bullet"
+        if (h == 7 and m < 15) or (h == 12 and m < 15):
+            return "ORB (Open Range)"
+        if 7 <= h < 10:
+            return "London Killzone"
+        if 12 <= h < 15:
+            return "New York Killzone"
+        return None
+
+    def _sweep(self, df, bullish, swings):
+        """Find the most recent liquidity grab in the lookback window.
+
+        LONG: a candle's low pierces/touches the last prior swing low (SSL pool)
+        and closes back above it. SHORT mirrors on BSL. Returns (idx, pool) or None.
+        """
+        lows = df["low"].tolist()
+        highs = df["high"].tolist()
+        closes = df["close"].tolist()
+        n = len(df)
+        start = max(0, n - self.sweep_lookback)
+        pool_kind = "L" if bullish else "H"
+        pool_idxs = [s["i"] for s in swings if s["kind"] == pool_kind]
+        for i in range(n - 2, start - 1, -1):
+            priors = [j for j in pool_idxs if j < i - 1]
+            if not priors:
+                continue
+            pj = priors[-1]
+            pool = float(lows[pj] if bullish else highs[pj])
+            if bullish:
+                if lows[i] <= pool * 1.001 and closes[i] > pool:
+                    return i, pool
+            else:
+                if highs[i] >= pool * 0.999 and closes[i] < pool:
+                    return i, pool
+        return None
+
+    def _swings(self, df):
+        sw = self.ict.identify_swing_points(df.reset_index(drop=True))
+        out = []
+        for i, r in enumerate(sw.to_dict("records")):
+            if r.get("swing_high"):
+                out.append({"i": i, "kind": "H", "price": float(r["high"])})
+            elif r.get("swing_low"):
+                out.append({"i": i, "kind": "L", "price": float(r["low"])})
+        return out
+
+    # ---------------- main evaluation ----------------
+    def evaluate(self, df, manual_bias="AUTO", bias_auto="NEUTRAL", pair="",
+                 timeframe="", killzone_only=True):
+        """Returns {long/short: {stage conditions[8], met_count, passed, signal},
+        'killzone': name|None, 'bias_used': ..., 'analysis': {...}}."""
+        names = [
+            (1, "Killzone active (London/NY/SilverBullet/ORB)"),
+            (1, "Bias aligned (manual daily bias)"),
+            (1, "Discount/Premium + POI confluence"),
+            (2, "Liquidity Sweep (SSL/BSL grab)"),
+            (3, "MSS / CISD after sweep"),
+            (4, "Point A/B validated"),
+            (4, "3-candle breakout, NO FVG"),
+            (4, "Pullback retest + rejection (RR>=2)"),
+        ]
+
+        def empty_result():
+            conds = [{"stage": s, "name": n, "met": False, "detail": "no data"} for s, n in names]
+            return {"conditions": conds, "met_count": 0, "passed": False, "signal": None}
+
+        if df is None or len(df) < 60:
+            return {"long": empty_result(), "short": empty_result(),
+                    "killzone": None, "bias_used": manual_bias, "analysis": {}}
+
+        df = df.reset_index(drop=True)
+        closes = df["close"].tolist()
+        last_ts = df["timestamp"].iloc[-1] if "timestamp" in df else None
+        kz = self.killzone_at(last_ts) if killzone_only else self.killzone_at(last_ts) or "disabled"
+        kz_active = (kz != "disabled") if not killzone_only else kz is not None
+
+        # Bias: explicit manual (BULLISH/BEARISH/NEUTRAL) wins; AUTO -> technical H4
+        mb = str(manual_bias or "AUTO").upper()
+        bias_used = mb if mb in ("BULLISH", "BEARISH", "NEUTRAL") else str(bias_auto or "NEUTRAL").upper()
+        bias_src = "manual" if mb in ("BULLISH", "BEARISH", "NEUTRAL") else "auto-H4"
+
+        # Dealing range zone (last N candles)
+        win = df.tail(self.range_lookback)
+        hi, lo = float(win["high"].max()), float(win["low"].min())
+        eq = (hi + lo) / 2.0
+        price = float(closes[-1])
+        zone = "DISCOUNT" if price < eq else ("PREMIUM" if price > eq else "EQUILIBRIUM")
+
+        analysis = self.ict.analyze(df)
+        swings = self._swings(df)
+        valid_obs = analysis.get("obs_valid") or {}
+        latest_fvg = analysis.get("latest_fvg") or {}
+
+        # SR engine provides stage-4 facts + the mechanical signal
+        sr = self.sr.evaluate(df, bias_h4="BULLISH", pair=pair, timeframe=timeframe)
+        sr_bear = self.sr.evaluate(df, bias_h4="BEARISH", pair=pair, timeframe=timeframe)
+        sr_long_side, sr_short_side = sr["long"], sr_bear["short"]
+
+        result = {}
+        for direction in ("long", "short"):
+            bullish = direction == "long"
+            want_bias = "BULLISH" if bullish else "BEARISH"
+            side_sr = sr_long_side if bullish else sr_short_side
+            sr_conds = side_sr["conditions"]
+            sr_signal = side_sr["signal"]
+
+            conds = [{"stage": s, "name": n, "met": False, "detail": ""} for s, n in names]
+            # Stage 1
+            conds[0]["met"] = bool(kz_active)
+            conds[0]["detail"] = (kz if kz_active else f"{last_ts} UTC outside") if killzone_only else "killzone filter OFF"
+            conds[1]["met"] = bias_used == want_bias
+            conds[1]["detail"] = f"{bias_used} ({bias_src})"
+            poi = ""
+            if bullish and (valid_obs.get("bullish") or latest_fvg.get("type") == "bullish"):
+                poi = "Bullish OB/FVG"
+            if not bullish and (valid_obs.get("bearish") or latest_fvg.get("type") == "bearish"):
+                poi = "Bearish OB/FVG"
+            good_zone = zone == ("DISCOUNT" if bullish else "PREMIUM")
+            conds[2]["met"] = good_zone
+            conds[2]["detail"] = f"{zone} EQ {eq:.4g}" + (f" • POI {poi}" if poi else " • no POI")
+
+            # Stage 2 — sweep
+            sw = self._sweep(df, bullish, swings)
+            if sw:
+                conds[3]["met"] = True
+                conds[3]["detail"] = f"{'SSL' if bullish else 'BSL'} {sw[1]:.4g} @{str(df['timestamp'].iloc[sw[0]])[:16]}"
+
+            # Stage 3 — MSS/CISD: SR impulse displacement, or close beyond last swing
+            pool_kind = "H" if bullish else "L"
+            last_swing = [s for s in swings if s["kind"] == pool_kind]
+            mss = False
+            mss_detail = ""
+            if len(sr_conds) > 2 and sr_conds[2]["met"]:
+                mss = True
+                mss_detail = "impulse displacement"
+            elif last_swing:
+                lp = last_swing[-1]["price"]
+                if (bullish and price > lp) or (not bullish and price < lp):
+                    mss = True
+                    mss_detail = f"close beyond swing {lp:.4g}"
+            if sw and not mss:
+                # CISD: latest close back across the sweep candle's open (state change)
+                so = float(df["open"].iloc[sw[0]])
+                if (bullish and price > so) or (not bullish and price < so):
+                    mss = True
+                    mss_detail = "CISD (close across sweep open)"
+            if sw and sr_conds[2]["met"]:
+                # strict order: sweep must not be after the setup completes --
+                # the SR pullback is fresh (last candles) so any sweep in window precedes it
+                mss_detail = mss_detail or "impulse displacement"
+            conds[4]["met"] = bool(mss and sw)
+            conds[4]["detail"] = mss_detail if mss else "no shift after sweep"
+
+            # Stage 4 — from SR engine (Point A/B, breakout, pullback)
+            conds[5]["met"] = bool(sr_conds[0]["met"] and sr_conds[1]["met"])
+            conds[5]["detail"] = sr_conds[0]["detail"]
+            conds[6]["met"] = bool(sr_conds[2]["met"] and sr_conds[3]["met"])
+            conds[6]["detail"] = sr_conds[2]["detail"]
+            conds[7]["met"] = bool(sr_conds[4]["met"] and sr_signal is not None)
+            conds[7]["detail"] = sr_conds[4]["detail"]
+
+            met = sum(1 for c in conds if c["met"])
+            passed = met == len(conds) and sr_signal is not None
+            sig = None
+            if passed:
+                sig = dict(sr_signal)
+                sig["strategy_name"] = "ZTC Pipeline 4-Stage — Sweep/MSS + SR Breakout"
+                sig["score"] = 8
+                sig["score_total"] = 8
+                sig["killzone"] = kz if killzone_only else "OFF"
+                sig["bias_used"] = bias_used
+                sig["reasons"] = [
+                    f"Stage1 {sig['killzone']} • bias {bias_used} • {zone}",
+                    f"Stage2 sweep {'SSL' if bullish else 'BSL'}",
+                    "Stage3 MSS/CISD",
+                    f"Stage4 SR pullback @ level {sig.get('sr_level')}",
+                ]
+            result[direction] = {"conditions": conds, "met_count": met,
+                                 "passed": passed, "signal": sig}
+        result["killzone"] = kz
+        result["bias_used"] = bias_used
+        result["bias_src"] = bias_src
+        result["zone"] = zone
+        result["analysis"] = analysis
+        return result

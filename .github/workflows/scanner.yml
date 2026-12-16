@@ -57,6 +57,10 @@ jobs:
           DEFAULT_TIMEFRAME: 15m
           RISK_PERCENT_PER_TRADE: "1.0"
           INITIAL_BALANCE: "10000.0"
+          # Daily bias entered by the trader (Settings > Variables: MANUAL_BIAS =
+          # BULLISH | BEARISH | NEUTRAL). Empty = AUTO (technical H4 bias).
+          MANUAL_BIAS: ${{ vars.MANUAL_BIAS }}
+          SMC_KILLZONE_ONLY: ${{ vars.SMC_KILLZONE_ONLY }}
           DEFAULT_WATCHLIST: XAUUSD,BTC/USDT,ETH/USDT,SOL/USDT,EURUSD,GBPUSD,USDJPY,NAS100,US30,WTI
         run: python run_once.py
 

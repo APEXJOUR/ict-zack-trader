@@ -19,6 +19,7 @@ from database import get_db, init_db
 from data_feed import DataFeed, SYMBOLS, normalize_symbol
 from strategies.ict_strategy import ICTStrategyEngine
 from strategies.sr_strategy import SRBreakoutEngine
+from strategies.zack_pipeline import ZackPipelineEngine
 from backtester import Backtester
 from telegram_notifier import TelegramNotifier
 
@@ -42,6 +43,7 @@ init_db()
 FEED = DataFeed()
 ENGINE = ICTStrategyEngine()
 SR_ENGINE = SRBreakoutEngine()
+PIPELINE = ZackPipelineEngine(ict=ENGINE, sr=SR_ENGINE)
 scanner_active = False
 scanner_thread = None
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -68,6 +70,25 @@ def _settings():
     s = {r["key"]: r["value"] for r in cur.fetchall()}
     conn.close()
     return s
+
+
+def _manual_bias(s=None):
+    """Daily bias entered BY THE TRADER (BULLISH/BEARISH/NEUTRAL) or AUTO.
+
+    Priority: dashboard setting > env MANUAL_BIAS > AUTO (technical H4 bias).
+    NEUTRAL blocks every trade (strict blueprint rule)."""
+    s = s if s is not None else _settings()
+    v = str(s.get("manual_bias") or os.getenv("MANUAL_BIAS") or "AUTO").upper().strip()
+    return v if v in ("BULLISH", "BEARISH", "NEUTRAL", "AUTO") else "AUTO"
+
+
+def _killzone_only(s=None):
+    """Killzone filter ON by default; OFF only if explicitly disabled
+    (setting killzone_only=0 or env SMC_KILLZONE_ONLY=0)."""
+    s = s if s is not None else _settings()
+    v = str(s.get("killzone_only") if s.get("killzone_only") is not None
+            else os.getenv("SMC_KILLZONE_ONLY", "1")).strip().lower()
+    return v not in ("0", "false", "off", "no")
 
 
 def _fmt_ts(ts):
@@ -179,7 +200,7 @@ def scan_loop():
     print("[Scanner] Started — 24/7 mode" + (" (ONE-SHOT)" if ONESHOT else ""))
     try:
         if notifier.is_configured() and not ONESHOT:
-            notifier.send_message("🟢 *SMCTERMINAL Scanner ON* — 24/7 scan started. Only high-confluence ICT entries (Sweep + MSS + H4/H1 bias) will be sent here.")
+            notifier.send_message("🟢 *SMCTERMINAL Scanner ON* — 24/7 scan started. ZTC Pipeline: only trades passing Killzone+Bias, Sweep, MSS/CISD and SR Breakout entry (8/8) will be sent here. No Sweep = No Trade.")
     except Exception:
         pass
     while scanner_active:
@@ -227,35 +248,34 @@ def scan_loop():
                 bias_h4 = _bias("4h")
                 bias_h1 = _bias("1h")
 
-                signal = ENGINE.evaluate_signal(df_closed, pair, timeframe)
+                # ZTC STRICT PIPELINE (4 stages, in order): Killzone + manual bias +
+                # Discount/Premium -> Liquidity Sweep -> MSS/CISD -> SR Breakout +
+                # Retracement entry (RR>=2). ALL 8 checks must pass — No Sweep /
+                # No MSS / wrong killzone / bias mismatch = NO Telegram trade.
+                manual_bias = _manual_bias(s)
+                kz_only = _killzone_only(s)
+                pipe = PIPELINE.evaluate(df_closed, manual_bias=manual_bias, bias_auto=bias_h4,
+                                         pair=pair, timeframe=timeframe, killzone_only=kz_only)
+                signal = None
                 score, reasons = 0, []
-
-                # Trusted (PRO) filter: ALL conditions must pass — H4+H1 bias, zone,
-                # sweep, MSS and POI. Only then is a trade sent to Telegram.
-                if signal:
-                    cond = ENGINE.evaluate_conditions(df_closed, bias_h4, bias_h1)
-                    side = cond["long" if signal["direction"] == "LONG" else "short"]
-                    score, reasons = side["met_count"], [c["name"] for c in side["conditions"] if c["met"]]
-                    if not side["passed"]:
-                        missing = [c["name"] for c in side["conditions"] if not c["met"]]
-                        print(f"[Scanner] {pair} {signal['direction']} ICT NOT SENT — missing: {', '.join(missing)}")
-                        signal = None
-
-                # ZTC/SR model: Support & Resistance Breakout + Retracement (Point A/B,
-                # clean 3-candle impulse without FVG, pullback retest) — same hard gate:
-                # every condition + H4 bias aligned + RR >= 2.
+                for sname in ("long", "short"):
+                    sside = pipe[sname]
+                    if sside["passed"] and sside["signal"]:
+                        signal = sside["signal"]
+                        score = sside["met_count"]
+                        reasons = [f"S{c['stage']}: {c['name']}" for c in sside["conditions"] if c["met"]]
+                        print(f"[Scanner] {pair} PIPELINE SETUP level={signal.get('sr_level')} "
+                              f"kz={pipe.get('killzone')} bias={pipe.get('bias_used')}")
+                        break
                 if not signal:
-                    sr = SR_ENGINE.evaluate(df_closed, bias_h4, pair, timeframe)
-                    for sname in ("long", "short"):
-                        sside = sr[sname]
-                        if sside["passed"] and sside["signal"]:
-                            signal = sside["signal"]
-                            score, reasons = 5, [c["name"] for c in sside["conditions"] if c["met"]]
-                            print(f"[Scanner] {pair} SR SETUP level={signal.get('sr_level')}")
-                            break
-                    if not signal:
-                        time.sleep(1)
-                        continue
+                    # diagnostic: log best side when close (helps tuning, silent otherwise)
+                    best = max(pipe["long"]["met_count"], pipe["short"]["met_count"])
+                    if best >= 6:
+                        side = pipe["long"] if pipe["long"]["met_count"] >= pipe["short"]["met_count"] else pipe["short"]
+                        missing = [c["name"] for c in side["conditions"] if not c["met"]]
+                        print(f"[Scanner] {pair} PIPELINE NOT SENT ({best}/8) — missing: {', '.join(missing)}")
+                    time.sleep(1)
+                    continue
                 signal["score"] = score
                 signal["reasons"] = reasons
 
@@ -284,14 +304,14 @@ def scan_loop():
                            VALUES (?,?,?,?,?,?,?,?,?,?,?,'ACTIVE','PENDING')""",
                         (signal["timestamp"], pair, signal["direction"], signal["entry"], signal["sl"],
                          signal["tp1"], signal["tp2"], signal["risk_reward"], signal.get("timeframe", timeframe),
-                         signal.get("strategy_name", f"ICT Master Concepts - Liquidity Sweep & MSS (Score {score}/6)"), pos_size))
+                         signal.get("strategy_name", f"ZTC Pipeline (Score {score}/8)"), pos_size))
                     conn.commit()
                     _sent_signal_keys.add(key)
                     if ONESHOT:
                         sent_keys.add("|".join(map(str, key)))
                         _state_save(sent_keys)
                     scan_state["signals_sent"] += 1
-                    print(f"[Scanner] ✅ TRUSTED {pair} {signal['direction']} score={score}/6 @ {signal['entry']} ({', '.join(reasons)})")
+                    print(f"[Scanner] TRUSTED {pair} {signal['direction']} score={score}/8 @ {signal['entry']} ({', '.join(reasons)})")
                     try:
                         notifier.send_signal(signal)
                     except Exception as e:
@@ -381,6 +401,8 @@ def get_status():
         "risk_pct": float(s.get("risk_pct", 1.0) or 1.0),
         "balance": float(s.get("balance", 10000.0) or 10000.0),
         "max_daily_loss_pct": float(s.get("max_daily_loss_pct", 3.0) or 3.0),
+        "manual_bias": _manual_bias(s),
+        "killzone_only": _killzone_only(s),
         "scanner": {**scan_state, "total_signals": total, "active_signals": active,
                     "tp_hits": wins, "sl_hits": losses,
                     "win_rate": round(100 * wins / (wins + losses), 1) if (wins + losses) else 0.0},
@@ -487,9 +509,16 @@ async def analyze(pair: str = "XAUUSD", timeframe: str = "1h"):
     a["obs_htf"] = {"1h": _obs("1h"), "4h": _obs("4h")}
     cond = ENGINE.evaluate_conditions(df, bh4, bh1)
     sr = SR_ENGINE.evaluate(df, bh4, canonical, timeframe)
+    s = _settings()
+    pipe = PIPELINE.evaluate(df, manual_bias=_manual_bias(s), bias_auto=bh4,
+                             pair=canonical, timeframe=timeframe,
+                             killzone_only=_killzone_only(s))
     return {"pair": canonical, "timeframe": timeframe, "analysis": a, "signal": sig,
             "conditions": {"long": cond["long"], "short": cond["short"]},
             "sr_conditions": sr,
+            "pipeline_conditions": {"long": pipe["long"], "short": pipe["short"]},
+            "manual_bias": _manual_bias(s), "bias_used": pipe.get("bias_used"),
+            "killzone": pipe.get("killzone"), "killzone_only": _killzone_only(s),
             "bias_h4": bh4, "bias_h1": bh1}
 
 

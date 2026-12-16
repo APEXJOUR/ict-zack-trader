@@ -41,7 +41,7 @@ class TelegramNotifier:
         reasons = signal.get('reasons') or []
         pos = signal.get('position_size')
         strat = signal.get('strategy_name') or "ICT Master Concepts — Liquidity Sweep + MSS"
-        score_total = 5 if "SR Breakout" in str(strat) else 6
+        score_total = signal.get('score_total') or (8 if "Pipeline" in str(strat) else (5 if "SR Breakout" in str(strat) else 6))
         msg = (
             f"🚨 *NEW TRADING SIGNAL* 🚨\n\n"
             f"📈 *Strategy*: {strat}\n"
@@ -50,6 +50,7 @@ class TelegramNotifier:
             f"🎯 *Direction*: {direction_emoji}\n"
             + (f"⭐ *Conditions*: `{score}/{score_total} ALL MET` ✅ PRO Setup\n" if score else "")
             + (f"✔️ *Why*: {', '.join(reasons)}\n" if reasons else "")
+            + (f"🕐 *Killzone*: {signal.get('killzone')} • 🧭 *Bias*: {signal.get('bias_used')}\n" if signal.get('killzone') or signal.get('bias_used') else "")
             + f"\n💵 *Entry*: `{signal.get('entry')}`\n"
             f"🛑 *Stop Loss (SL)*: `{signal.get('sl')}`\n"
             f"🎯 *Take Profit 1 (TP1)*: `{signal.get('tp1')}`\n"
@@ -57,7 +58,7 @@ class TelegramNotifier:
             f"⚖️ *Risk/Reward*: `1:{signal.get('risk_reward')}`\n"
             + (f"💰 *Position Size*: `{pos}` units (risk ≤1%)\n" if pos else "💰 *Suggested Risk*: `1.0%` of account equity\n")
             + f"\n⏰ *Time*: {signal.get('timestamp')}\n"
-            f"⚠️ *Signals only — manage your risk. No Sweep = No Trade.*"
+            f"⚠️ *Signals only — manage your risk. No Sweep = No Trade • No MSS = No Trade.*"
         )
         return self.send_message(msg)
 

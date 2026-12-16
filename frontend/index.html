@@ -73,7 +73,7 @@ canvas{display:block;width:100%;height:100%}
 
   <!-- LIVE SCANNER STATS ROW -->
   <section class="grid grid-cols-2 lg:grid-cols-5 gap-3">
-    <div class="glass p-4 fadeUp"><div class="lbl" data-i18n="signalsSent">Signals Sent (Telegram)</div><div id="stSent" class="text-2xl font-extrabold mt-1">—</div><div class="text-xs text-slate-400" data-i18n="trustedOnly">Trusted only (6/6 conditions)</div></div>
+    <div class="glass p-4 fadeUp"><div class="lbl" data-i18n="signalsSent">Signals Sent (Telegram)</div><div id="stSent" class="text-2xl font-extrabold mt-1">—</div><div class="text-xs text-slate-400" data-i18n="trustedOnly">Trusted only (ZTC Pipeline 8/8)</div></div>
     <div class="glass p-4 fadeUp"><div class="lbl" data-i18n="activeSignals">Active Signals</div><div id="stActive" class="text-2xl font-extrabold mt-1 text-cyan-300">0</div><div class="text-xs text-slate-400"><span data-i18n="tpHits">TP Hits</span> <span id="stTp" class="text-emerald-400 font-bold">0</span> • <span data-i18n="slHits">SL Hits</span> <span id="stSl" class="text-red-400 font-bold">0</span></div></div>
     <div class="glass p-4 fadeUp"><div class="lbl" data-i18n="winRate">Win Rate (closed)</div><div id="stWinRate" class="text-2xl font-extrabold mt-1 text-emerald-400">—</div><div class="text-xs text-slate-400" data-i18n="liveOutcomes">from live outcomes only</div></div>
     <div class="glass p-4 fadeUp"><div class="lbl" data-i18n="scanner247">Scanner 24/7</div><div id="stScan" class="text-2xl font-extrabold mt-1">—</div><div class="text-xs text-slate-400"><span data-i18n="lastScan">Last scan</span> <span id="stLastScan" class="mono text-slate-300">—</span></div></div>
@@ -164,15 +164,15 @@ canvas{display:block;width:100%;height:100%}
         <div id="setupReasons" class="mt-3 text-xs text-slate-300 bg-black/25 border border-white/5 rounded-xl p-3 leading-relaxed">Waiting for analysis…</div>
         <div class="grid md:grid-cols-2 gap-3 mt-3">
           <div class="bg-black/25 border border-white/5 rounded-xl p-3">
-            <div class="flex justify-between items-center"><b class="text-emerald-300 text-xs">🟢 LONG Conditions</b><span id="condLCount" class="chip mono">0/6</span></div>
+            <div class="flex justify-between items-center"><b class="text-emerald-300 text-xs">🟢 LONG Conditions</b><span id="condLCount" class="chip mono">0/8</span></div>
             <div id="condLong" class="mt-2 space-y-1 text-xs text-slate-400">—</div>
           </div>
           <div class="bg-black/25 border border-white/5 rounded-xl p-3">
-            <div class="flex justify-between items-center"><b class="text-red-300 text-xs">🔴 SHORT Conditions</b><span id="condSCount" class="chip mono">0/6</span></div>
+            <div class="flex justify-between items-center"><b class="text-red-300 text-xs">🔴 SHORT Conditions</b><span id="condSCount" class="chip mono">0/8</span></div>
             <div id="condShort" class="mt-2 space-y-1 text-xs text-slate-400">—</div>
           </div>
         </div>
-        <p class="text-[11px] text-slate-500 mt-2">🔒 Telegram كيتصيفط غير ملي كتحقق **6/6** فجهة وحدة (H4 + H1 + Zone + Sweep + MSS + POI). إلا نقص شرط واحد، الـ Trade كيترفض.</p>
+        <p class="text-[11px] text-slate-500 mt-2">🔒 ZTC Pipeline: Telegram كيتصيفط غير ملي كتحقق **8/8** بالترتيب — S1 Killzone+الباياس اليدوي+Discount/Premium ← S2 Sweep ← S3 MSS/CISD ← S4 دخول SR (Breakout+Retracement). نقص شرط واحد = ماكاين والو.</p>
         <div id="signalCard" class="hidden mt-3 rounded-xl p-4 border border-indigo-500/40 bg-indigo-500/10"></div>
       </div>
 
@@ -200,6 +200,16 @@ canvas{display:block;width:100%;height:100%}
             <div><label class="lbl">Risk % / trade</label><input id="rPct" type="number" step="0.1" class="inp mt-1" value="1" oninput="calcRisk()"></div>
             <div><label class="lbl">Max daily loss %</label><input id="rDaily" type="number" step="0.5" class="inp mt-1" value="3"></div>
           </div>
+          <div><label class="lbl">🧭 Daily Bias (يدوي)</label>
+            <select id="manualBias" class="inp mt-1">
+              <option value="AUTO">AUTO — H4 تقني</option>
+              <option value="BULLISH">🟢 BULLISH</option>
+              <option value="BEARISH">🔴 BEARISH</option>
+              <option value="NEUTRAL">⚪ NEUTRAL — بلوكي كلشي</option>
+            </select>
+            <div class="text-[10px] text-slate-500 mt-1">الباياس ديال اليوم كتدخلو نتا. السكانر كيخدم غير فـ Killzone + الباياس ملي يكون (Save Settings).</div>
+          </div>
+          <label class="flex items-center gap-2 text-sm cursor-pointer"><input id="kzOnly" type="checkbox" checked class="accent-indigo-500 w-4 h-4"> Killzone only (London/NY/Silver Bullet/ORB)</label>
           <div><label class="lbl">Entry Price</label><input id="rEntry" type="number" step="any" class="inp mt-1" placeholder="auto = last price" oninput="calcRisk()"></div>
           <div><label class="lbl">Stop Loss Price</label><input id="rSl" type="number" step="any" class="inp mt-1" placeholder="e.g. 2640.5" oninput="calcRisk()"></div>
           <div class="bg-black/35 rounded-xl p-3 border border-white/5 space-y-1 mono text-[13px]">
@@ -313,7 +323,7 @@ async function api(path, opts={}){ const r = await fetch(API+path, {headers:{'Co
 /* ---------- i18n: EN / FR / AR ---------- */
 let LANG = localStorage.getItem('smc_lang') || 'en';
 const I18N = {
-  en:{signalsSent:'Signals Sent (Telegram)',trustedOnly:'Trusted only (6/6 conditions)',activeSignals:'Active Signals',tpHits:'TP Hits',slHits:'SL Hits',winRate:'Win Rate (closed)',liveOutcomes:'from live outcomes only',scanner247:'Scanner 24/7',lastScan:'Last scan',dailyBias:'Daily Bias (H4)',liveChart:'Live SMC Chart',autoRefresh:'Auto-refresh:',on5s:'ON • every 5s',chartHint:'Drag = pan • Scroll = zoom • Double-click = reset',smcSetup:'SMC Setup',bestEntries:'Best Entry Points',bestSub:'(24/7 scanner • Telegram trusted)',riskMgr:'Risk Manager',scannerCtrl:'Scanner Control',liveSignals:'Live Signals & History',refresh:'Refresh',scannerOn:'Scanner Running',scannerOff:'Backend Connected',startBot:'Start Bot',stopBot:'Stop Bot',candleIn:'closes in',allMet:'🚀 ALL CONDITIONS MET — Trade valid',waiting:'⏳ waiting…',candles:'candles',live:'LIVE',history:'history'},
+  en:{signalsSent:'Signals Sent (Telegram)',trustedOnly:'Trusted only (ZTC Pipeline 8/8)',activeSignals:'Active Signals',tpHits:'TP Hits',slHits:'SL Hits',winRate:'Win Rate (closed)',liveOutcomes:'from live outcomes only',scanner247:'Scanner 24/7',lastScan:'Last scan',dailyBias:'Daily Bias (H4)',liveChart:'Live SMC Chart',autoRefresh:'Auto-refresh:',on5s:'ON • every 5s',chartHint:'Drag = pan • Scroll = zoom • Double-click = reset',smcSetup:'SMC Setup',bestEntries:'Best Entry Points',bestSub:'(24/7 scanner • Telegram trusted)',riskMgr:'Risk Manager',scannerCtrl:'Scanner Control',liveSignals:'Live Signals & History',refresh:'Refresh',scannerOn:'Scanner Running',scannerOff:'Backend Connected',startBot:'Start Bot',stopBot:'Stop Bot',candleIn:'closes in',allMet:'🚀 ALL CONDITIONS MET — Trade valid',waiting:'⏳ waiting…',candles:'candles',live:'LIVE',history:'history'},
   fr:{signalsSent:'Signaux Envoyés (Telegram)',trustedOnly:'Fiables uniquement (6/6 conditions)',activeSignals:'Signaux Actifs',tpHits:'TP Touchés',slHits:'SL Touchés',winRate:'Taux de Réussite (clôturés)',liveOutcomes:'résultats live uniquement',scanner247:'Scanner 24/7',lastScan:'Dernier scan',dailyBias:'Biais Journalier (H4)',liveChart:'Graphique SMC Live',autoRefresh:'MàJ auto :',on5s:'ON • toutes les 5s',chartHint:'Glisser = déplacer • Molette = zoom • Double-clic = reset',smcSetup:'Setup SMC',bestEntries:'Meilleurs Points d\'Entrée',bestSub:'(scanner 24/7 • Telegram fiable)',riskMgr:'Gestion du Risque',scannerCtrl:'Contrôle du Scanner',liveSignals:'Signaux Live & Historique',refresh:'Actualiser',scannerOn:'Scanner en Marche',scannerOff:'Backend Connecté',startBot:'Démarrer le Bot',stopBot:'Arrêter le Bot',candleIn:'clôture dans',allMet:'🚀 TOUTES LES CONDITIONS REMPLIES — Trade valide',waiting:'⏳ en attente…',candles:'bougies',live:'LIVE',history:'historique'},
   ar:{signalsSent:'الإشارات المرسلة (تيليغرام)',trustedOnly:'الموثوقة فقط (6/6 شروط)',activeSignals:'الإشارات النشطة',tpHits:'ضربات TP',slHits:'ضربات SL',winRate:'نسبة النجاح (المغلقة)',liveOutcomes:'من النتائج الحية فقط',scanner247:'الماسح 24/7',lastScan:'آخر مسح',dailyBias:'الاتجاه اليومي (H4)',liveChart:'رسم SMC المباشر',autoRefresh:'تحديث تلقائي:',on5s:'يعمل • كل 5 ثوانٍ',chartHint:'اسحب = تحريك • العجلة = تكبير • نقرة مزدوجة = إعادة',smcSetup:'إعداد SMC',bestEntries:'أفضل نقاط الدخول',bestSub:'(ماسح 24/7 • تيليغرام موثوق)',riskMgr:'مدير المخاطر',scannerCtrl:'التحكم بالماسح',liveSignals:'الإشارات الحية والسجل',refresh:'تحديث',scannerOn:'الماسح يعمل',scannerOff:'الخادم متصل',startBot:'تشغيل البوت',stopBot:'إيقاف البوت',candleIn:'يغلق بعد',allMet:'🚀 جميع الشروط مستوفاة — الصفقة صالحة',waiting:'⏳ بانتظار…',candles:'شمعة',live:'مباشر',history:'سجل'}
 };
@@ -736,11 +746,12 @@ function renderConditions(cond){
   if(!cond) return;
   const render = (side, elId, cntId) => {
     const el=$(elId), cnt=$(cntId); if(!el||!side) return;
-    cnt.textContent = side.met_count+'/6';
+    const tot = side.conditions.length;
+    cnt.textContent = side.met_count+'/'+tot;
     cnt.className = 'chip mono '+(side.passed?'bg-emerald-600 text-white border-emerald-500':'text-slate-300');
     el.innerHTML = side.conditions.map(c=>`<div class="flex justify-between gap-2 ${c.met?'text-slate-200':'text-slate-500'}">
-      <span>${c.met?'✅':'⬜'} ${c.name}</span><span class="mono text-[10px]">${c.detail||''}</span></div>`).join('')
-      + `<div class="pt-1 font-bold ${side.passed?'text-emerald-300':'text-amber-300'}">${side.passed?t('allMet'):(side.met_count+'/6 '+t('waiting'))}</div>`;
+      <span>${c.met?'✅':'⬜'} ${c.stage?('<b class="text-sky-300">S'+c.stage+'</b> '):''}${c.name}</span><span class="mono text-[10px]">${c.detail||''}</span></div>`).join('')
+      + `<div class="pt-1 font-bold ${side.passed?'text-emerald-300':'text-amber-300'}">${side.passed?t('allMet'):(side.met_count+'/'+tot+' '+t('waiting'))}</div>`;
   };
   render(cond.long, 'condLong', 'condLCount');
   render(cond.short, 'condShort', 'condSCount');
@@ -750,7 +761,9 @@ async function loadAnalyze(){
     const d = await api(`/analyze?pair=${encodeURIComponent(pair)}&timeframe=${tf}`);
     const a=d.analysis||{}, sig=d.signal;
     analysis = a; lastSignal = sig;
-    renderConditions(d.conditions);
+    renderConditions(d.pipeline_conditions || d.conditions);
+    if(d.manual_bias && document.activeElement!==$('manualBias')) $('manualBias').value=d.manual_bias;
+    if(typeof d.killzone_only==='boolean' && document.activeElement!==$('kzOnly')) $('kzOnly').checked=d.killzone_only;
     drawChart();
     const bias=a.bias||'NEUTRAL', zone=a.zone||'—';
     $('aBias').textContent=bias; $('aBias').className='font-extrabold mt-1 '+(bias==='BULLISH'?'text-emerald-400':bias==='BEARISH'?'text-red-400':'text-slate-200');
@@ -832,7 +845,7 @@ async function toggleBot(){
 }
 async function saveSettings(){
   try{
-    await api('/settings',{method:'POST', body:JSON.stringify({watchlist:$('watchlist').value, timeframe:$('scanTf').value, risk_pct:$('rPct').value, balance:$('rBalance').value, max_daily_loss_pct:$('rDaily').value})});
+    await api('/settings',{method:'POST', body:JSON.stringify({watchlist:$('watchlist').value, timeframe:$('scanTf').value, risk_pct:$('rPct').value, balance:$('rBalance').value, max_daily_loss_pct:$('rDaily').value, manual_bias:$('manualBias').value, killzone_only:$('kzOnly').checked?'1':'0'})});
     toast('Settings saved ✅'); loadTickers();
   }catch(e){ toast('Save failed: '+e.message,false); }
 }
