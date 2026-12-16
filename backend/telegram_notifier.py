@@ -41,15 +41,15 @@ class TelegramNotifier:
         reasons = signal.get('reasons') or []
         pos = signal.get('position_size')
         strat = signal.get('strategy_name') or "ICT Master Concepts — Liquidity Sweep + MSS"
-        score_total = signal.get('score_total') or (8 if "Pipeline" in str(strat) else (5 if "SR Breakout" in str(strat) else 6))
+        score_total = signal.get('score_total') or (6 if ("Guide" in str(strat) or "Pipeline" in str(strat)) else (5 if "SR Breakout" in str(strat) else 6))
         msg = (
             f"🚨 *NEW TRADING SIGNAL* 🚨\n\n"
             f"📈 *Strategy*: {strat}\n"
             f"🔀 *Pair*: `{signal.get('pair')}`\n"
             f"📊 *Timeframe*: {signal.get('timeframe')}\n"
             f"🎯 *Direction*: {direction_emoji}\n"
-            + (f"⭐ *Conditions*: `{score}/{score_total} ALL MET` ✅ PRO Setup\n" if score and not signal.get('s1_waived')
-               else "⭐ *Conditions*: `3/4 — S1 WAIVED` ⚠️ (Sweep+MSS+SR met, Time&Bias missing)\n" if signal.get('s1_waived') else "")
+            + (f"⭐ *Conditions*: `{score}/{score_total} ALL MET` ✅ PRO Setup\n" if score and not signal.get('context_waived') and not signal.get('s1_waived')
+               else f"⭐ *Conditions*: `{score}/{score_total} — CONTEXT WAIVED` ⚠️ (Sweep+MSS+SR met; Bias/DOP/KZ partial)\n" if (signal.get('context_waived') or signal.get('s1_waived')) else "")
             + (f"✔️ *Why*: {', '.join(reasons)}\n" if reasons else "")
             + (f"🕐 *Killzone*: {signal.get('killzone')} • 🧭 *Bias*: {signal.get('bias_used')}\n" if signal.get('killzone') or signal.get('bias_used') else "")
             + f"\n💵 *Entry*: `{signal.get('entry')}`\n"

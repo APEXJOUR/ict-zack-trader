@@ -19,7 +19,7 @@ from database import get_db, init_db
 from data_feed import DataFeed, SYMBOLS, normalize_symbol
 from strategies.ict_strategy import ICTStrategyEngine
 from strategies.sr_strategy import SRBreakoutEngine
-from strategies.zack_pipeline import ZackPipelineEngine
+from strategies.guide_engine import GuideEngine
 from backtester import Backtester
 from telegram_notifier import TelegramNotifier
 
@@ -43,7 +43,9 @@ init_db()
 FEED = DataFeed()
 ENGINE = ICTStrategyEngine()
 SR_ENGINE = SRBreakoutEngine()
-PIPELINE = ZackPipelineEngine(ict=ENGINE, sr=SR_ENGINE)
+# Rebuilt on the 'Guide Détaillé & Complet' spec: 6 sequential confirmations
+# (Bias/OTE -> Sweep -> DOP -> KZ NY-time -> MSS/BMS/IFVG -> SR entry).
+PIPELINE = GuideEngine(ict=ENGINE, sr=SR_ENGINE)
 scanner_active = False
 scanner_thread = None
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -260,10 +262,10 @@ def scan_loop():
                 bias_h4 = _bias("4h")
                 bias_h1 = _bias("1h")
 
-                # ZTC PIPELINE — 4 CORE CONDITIONS, in order: (1) Time & Bias
-                # (killzone + bias + zone) -> (2) Liquidity Sweep -> (3) MSS/CISD ->
-                # (4) SR Breakout + Retracement entry (RR>=2). ALL 4 must pass —
-                # No Sweep / No MSS / wrong killzone / bias mismatch = NO trade.
+                # GUIDE 6 CONFIRMATIONS (spec): (1) Bias + OTE zone -> (2) Liquidity
+                # Sweep ERL/IRL -> (3) DOP side (00:00 NY) -> (4) Killzone (NY time)
+                # -> (5) MSS+BMS+IFVG/CISD -> (6) SR Breakout+Retracement (RR>=2).
+                # Steps 2+5+6 are mandatory; context group (1+3+4) waivable (flagged).
                 manual_bias = _manual_bias(s)
                 kz_only = _killzone_only(s)
                 # Multi-TF roles: H4 = bias/zone, H1 = liquidity sweep,
@@ -281,16 +283,16 @@ def scan_loop():
                         signal = sside["signal"]
                         score = sside["met_count"]
                         reasons = [f"S{c['stage']}: {c['name']}" for c in sside["conditions"] if c["met"]]
-                        print(f"[Scanner] {pair} PIPELINE SETUP level={signal.get('sr_level')} "
-                              f"kz={pipe.get('killzone')} bias={pipe.get('bias_used')}")
+                        print(f"[Scanner] {pair} GUIDE SETUP level={signal.get('sr_level')} "
+                              f"kz={pipe.get('killzone')} bias={pipe.get('bias_used')} dop={pipe.get('dop')}")
                         break
                 if not signal:
                     # diagnostic: log best side when close (helps tuning, silent otherwise)
                     best = max(pipe["long"]["met_count"], pipe["short"]["met_count"])
-                    if best >= 3:
+                    if best >= 4:
                         side = pipe["long"] if pipe["long"]["met_count"] >= pipe["short"]["met_count"] else pipe["short"]
                         missing = [c["name"] for c in side["conditions"] if not c["met"]]
-                        print(f"[Scanner] {pair} PIPELINE NOT SENT ({best}/4) — missing: {', '.join(missing)}")
+                        print(f"[Scanner] {pair} GUIDE NOT SENT ({best}/6) — missing: {', '.join(missing)}")
                     time.sleep(1)
                     continue
                 signal["score"] = score
@@ -321,14 +323,14 @@ def scan_loop():
                            VALUES (?,?,?,?,?,?,?,?,?,?,?,'ACTIVE','PENDING')""",
                         (signal["timestamp"], pair, signal["direction"], signal["entry"], signal["sl"],
                          signal["tp1"], signal["tp2"], signal["risk_reward"], signal.get("timeframe", timeframe),
-                         signal.get("strategy_name", f"ZTC Pipeline (Score {score}/4)"), pos_size))
+                         signal.get("strategy_name", f"Guide 6 Confirmations (Score {score}/6)"), pos_size))
                     conn.commit()
                     _sent_signal_keys.add(key)
                     if ONESHOT:
                         sent_keys.add("|".join(map(str, key)))
                         _state_save(sent_keys)
                     scan_state["signals_sent"] += 1
-                    print(f"[Scanner] TRUSTED {pair} {signal['direction']} score={score}/4 @ {signal['entry']} ({', '.join(reasons)})")
+                    print(f"[Scanner] TRUSTED {pair} {signal['direction']} score={score}/6 @ {signal['entry']} ({', '.join(reasons)})")
                     try:
                         notifier.send_signal(signal)
                     except Exception as e:
@@ -534,11 +536,14 @@ async def analyze(pair: str = "XAUUSD", timeframe: str = "1h"):
                              df_h1=FEED.fetch_ohlcv(canonical, "1h", 200),
                              df_h4=FEED.fetch_ohlcv(canonical, "4h", 200),
                              time_mode=_time_mode(s))
+    a["dop"] = pipe.get("dop")
     return {"pair": canonical, "timeframe": timeframe, "analysis": a, "signal": sig,
             "conditions": {"long": cond["long"], "short": cond["short"]},
             "sr_conditions": sr,
             "pipeline_conditions": {"long": pipe["long"], "short": pipe["short"]},
             "manual_bias": _manual_bias(s), "bias_used": pipe.get("bias_used"),
+            "dop": pipe.get("dop"), "zone_guide": pipe.get("zone"), "in_ote": pipe.get("in_ote"),
+            "analysis_dop": pipe.get("dop"),
             "killzone": pipe.get("killzone"), "killzone_only": _killzone_only(s),
             "time_mode": _time_mode(s),
             "bias_h4": bh4, "bias_h1": bh1}
@@ -568,6 +573,21 @@ async def run_backtest(req: BacktestRequest):
     except Exception:
         pass
     return results
+
+
+@app.get("/api/guide-backtest")
+async def guide_backtest(pair: str = "XAUUSD", timeframe: str = "15m", bias: str = "AUTO"):
+    """Spec page-5 backtest replay: 6-step logic, TP=2R vs SL, daily -2R breaker."""
+    canonical = normalize_symbol(pair)
+    df = await asyncio.to_thread(FEED.fetch_ohlcv, canonical, timeframe, 1000)
+    if df is None or df.empty or len(df) < 250:
+        raise HTTPException(status_code=502, detail=f"Not enough data for {canonical}")
+    s = _settings()
+    res = await asyncio.to_thread(PIPELINE.backtest, df, pair=canonical, timeframe=timeframe,
+                                  bias_mode=bias.upper(), manual_bias=_manual_bias(s),
+                                  time_mode=_time_mode(s))
+    res["pair"], res["timeframe"], res["engine"] = canonical, timeframe, "Guide 6 Confirmations"
+    return res
 
 
 @app.post("/api/telegram/test")
