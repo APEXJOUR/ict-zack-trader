@@ -28,10 +28,14 @@ body{font-family:'Inter',system-ui,sans-serif;background:#05070f;color:#e2e8f0}
 @keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}.fadeUp{animation:fadeUp .5s ease both}
 canvas{display:block;width:100%;height:100%}
 .lbl{font-size:.65rem;letter-spacing:.08em;text-transform:uppercase;color:#94a3b8;font-weight:700}
-.tbtn{width:32px;height:32px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:13px;border:1px solid transparent;transition:.15s;cursor:pointer}
-.tbtn:hover{background:rgba(255,255,255,.09);color:#fff}
-.tbtn.on{background:linear-gradient(90deg,#4f46e5,#2563eb);color:#fff;box-shadow:0 0 12px rgba(79,70,229,.45)}
-.tbtn.off{opacity:.45}
+.tbtn{width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#787b86;font-size:14px;border:1px solid transparent;background:transparent;transition:.15s;cursor:pointer}
+.tbtn:hover{background:#2a2e39;color:#d1d4dc}
+.tbtn.on{background:#5b6cff;color:#fff;box-shadow:none}
+.tbtn.off{opacity:.35}
+.tbtn.off:hover{opacity:.8}
+.chartbtn{border:1px solid rgba(255,255,255,.09);background:rgba(255,255,255,.03);color:#b7bdc9;border-radius:7px;padding:.28rem .65rem;font-size:.75rem;font-weight:600;cursor:pointer;transition:.15s;line-height:1.2}
+.chartbtn:hover{background:rgba(255,255,255,.09);color:#fff}
+.chartbtn.live{color:#f87171;border-color:rgba(248,113,113,.35)}
 </style>
 </head>
 <body class="min-h-screen">
@@ -101,17 +105,17 @@ canvas{display:block;width:100%;height:100%}
             <span id="candleCountdown" class="chip mono text-cyan-300 border-cyan-500/40">Candle closes in —</span>
             <span id="chartMeta" class="text-xs text-slate-400 ml-2">Loading candles…</span>
             <div class="ml-auto flex items-center gap-1">
-              <button title="Zoom out" onclick="chartZoom(1.4)" class="pairchip !px-2.5">−</button>
-              <button title="Zoom in" onclick="chartZoom(0.7)" class="pairchip !px-2.5">+</button>
-              <button title="Reset view" onclick="chartReset()" class="pairchip !px-2.5"><i class="fa-solid fa-expand"></i></button>
-              <button id="btnLive" title="Go live (latest candles)" onclick="goLive()" class="pairchip !px-2.5 text-red-300 border-red-500/40">● LIVE</button>
-              <button onclick="loadChart(true)" class="text-xs font-bold text-indigo-300 hover:text-white ml-1"><i class="fa-solid fa-rotate-right mr-1"></i><span data-i18n="refresh">Refresh</span></button>
+              <button title="Zoom out" onclick="chartZoom(1.4)" class="chartbtn">−</button>
+              <button title="Zoom in" onclick="chartZoom(0.7)" class="chartbtn">+</button>
+              <button title="Reset view" onclick="chartReset()" class="chartbtn"><i class="fa-solid fa-expand"></i></button>
+              <button id="btnLive" title="Go live (latest candles)" onclick="goLive()" class="chartbtn live">● LIVE</button>
+              <button onclick="loadChart(true)" class="text-xs font-semibold text-slate-300 hover:text-white ml-1 transition"><i class="fa-solid fa-rotate-right mr-1"></i><span data-i18n="refresh">Refresh</span></button>
             </div>
           </div>
         </div>
-        <div class="flex bg-[#070b18]">
+        <div class="flex bg-[#131722]">
           <!-- TradingView-style left toolbar -->
-          <div class="flex flex-col items-center gap-1 py-2 px-1.5 border-r border-white/5 shrink-0" id="chartToolbar">
+          <div class="flex flex-col items-center gap-1 py-2 px-1.5 border-r border-white/[0.06] shrink-0" id="chartToolbar">
             <button class="tbtn on" data-tool="cursor" title="Cursor / Pan (drag chart)" onclick="setTool('cursor')"><i class="fa-solid fa-arrow-pointer"></i></button>
             <button class="tbtn" data-tool="hline" title="Horizontal line — click chart to place" onclick="setTool('hline')"><i class="fa-solid fa-minus"></i></button>
             <button class="tbtn" data-tool="rect" title="Rectangle — click twice (2 corners)" onclick="setTool('rect')"><i class="fa-regular fa-square"></i></button>
@@ -422,7 +426,7 @@ function clampView(){
 }
 function drawCandles(ctx,W,H){
   const padR=96,padB=26,padT=14,padL=8, w=W-padL-padR, h=H-padT-padB;
-  ctx.fillStyle='#070b18'; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#131722'; ctx.fillRect(0,0,W,H);
   if(!candles.length){ $('chartEmpty').classList.remove('hidden'); $('chartEmpty').classList.add('flex'); return; }
   $('chartEmpty').classList.add('hidden'); $('chartEmpty').classList.remove('flex');
   clampView();
@@ -435,15 +439,15 @@ function drawCandles(ctx,W,H){
   const priceH = h - volH - (volH?4:0);
   const Y=v=>padT+priceH*(1-(v-mn)/(mx-mn));
   const priceAtY = y => mn + (1-(y-padT)/priceH)*(mx-mn);
-  ctx.font='11px JetBrains Mono';
-  ctx.strokeStyle='rgba(148,163,184,.12)'; ctx.fillStyle='#94a3b8';
+  ctx.font='11px Inter, sans-serif';
+  ctx.strokeStyle='rgba(255,255,255,.055)'; ctx.fillStyle='#787b86';
   for(let i=0;i<=5;i++){ const v=mn+(mx-mn)*i/5, y=Y(v); ctx.beginPath(); ctx.moveTo(padL,y); ctx.lineTo(padL+w,y); ctx.stroke(); ctx.fillText(fmt(v,decFor(pair)), padL+w+8, y+4); }
   const slot=w/data.length, bw=Math.max(2, slot*.62);
   const g0 = end-data.length;
   const GX = gi => padL + slot*(gi-g0) + slot/2;
   data.forEach((c,i)=>{
     const x=padL+slot*i+slot/2, up=c.c>=c.o;
-    ctx.strokeStyle=up?'#22c55e':'#ef4444'; ctx.fillStyle=up?'#22c55e':'#ef4444';
+    ctx.strokeStyle=up?'#089981':'#f23645'; ctx.fillStyle=up?'#089981':'#f23645';
     ctx.beginPath(); ctx.moveTo(x,Y(c.h)); ctx.lineTo(x,Y(c.l)); ctx.stroke();
     const y1=Y(Math.max(c.o,c.c)), y2=Y(Math.min(c.o,c.c));
     ctx.fillRect(x-bw/2, y1, bw, Math.max(1.5, y2-y1));
@@ -467,10 +471,10 @@ function drawCandles(ctx,W,H){
   if(layers.vol && volH>0){
     const vmax = Math.max(...data.map(c=>c.v||0), 1);
     const vb = padT+priceH+4;
-    ctx.fillStyle='#64748b'; ctx.font='9px JetBrains Mono';
-    ctx.fillText('VOL', padL+4, vb+9); ctx.font='11px JetBrains Mono';
+    ctx.fillStyle='#787b86'; ctx.font='9px Inter, sans-serif';
+    ctx.fillText('VOL', padL+4, vb+9); ctx.font='11px Inter, sans-serif';
     data.forEach((c,i)=>{ const x=padL+slot*i+slot/2; const bh=Math.max(1, ((c.v||0)/vmax)*volH);
-      ctx.fillStyle = c.c>=c.o ? 'rgba(34,197,94,.5)' : 'rgba(239,68,68,.5)';
+      ctx.fillStyle = c.c>=c.o ? 'rgba(8,153,129,.45)' : 'rgba(242,54,69,.45)';
       ctx.fillRect(x-bw/2, vb+volH-bh, bw, bh); });
   }
   /* ---- SMC Overlays: SMALL local boxes + short rays from their own candle (TV native look) ---- */
@@ -483,15 +487,15 @@ function drawCandles(ctx,W,H){
     const i=idxOf(tStr); if(i<0) return;
     const x1=padL+slot*Math.max(0,i-1), x2=Math.min(padL+w, padL+slot*(i+9));
     const y1=Y(Math.max(top,bottom)), y2=Y(Math.min(top,bottom)); if(y2<padT-4||y1>padT+priceH+4) return;
-    ctx.fillStyle = bullish?'rgba(34,197,94,.20)':'rgba(239,68,68,.20)'; ctx.fillRect(x1,y1,x2-x1,Math.max(3,y2-y1));
-    ctx.strokeStyle = bullish?'#22c55e':'#ef4444'; ctx.lineWidth=1.2; ctx.strokeRect(x1,y1,x2-x1,Math.max(3,y2-y1)); ctx.lineWidth=1;
+    ctx.fillStyle = bullish?'rgba(8,153,129,.18)':'rgba(242,54,69,.18)'; ctx.fillRect(x1,y1,x2-x1,Math.max(3,y2-y1));
+    ctx.strokeStyle = bullish?'#089981':'#f23645'; ctx.lineWidth=1.2; ctx.strokeRect(x1,y1,x2-x1,Math.max(3,y2-y1)); ctx.lineWidth=1;
     if(isFvg && ce!=null){ const yc=Y(ce); ctx.strokeStyle='rgba(255,255,255,.55)'; ctx.setLineDash([3,3]);
       ctx.beginPath(); ctx.moveTo(x1,yc); ctx.lineTo(x2,yc); ctx.stroke(); ctx.setLineDash([]); }
-    ctx.font='bold 9px JetBrains Mono'; const tw=ctx.measureText(label).width+8;
+    ctx.font='bold 9px Inter, sans-serif'; const tw=ctx.measureText(label).width+8;
     let lx = Math.min(x1, padL+w-tw-2); lx = Math.max(padL+2, lx);
     const ly = isFvg ? Math.max(padT, y1-13) : Math.min(padT+priceH-13, y2+3);
-    ctx.fillStyle = bullish?'#15803d':'#b91c1c'; ctx.beginPath(); ctx.roundRect(lx, ly, tw, 12, 3); ctx.fill();
-    ctx.fillStyle='#fff'; ctx.fillText(label, lx+4, ly+9); ctx.font='11px JetBrains Mono';
+    ctx.fillStyle = bullish?'#067a66':'#b91c1c'; ctx.beginPath(); ctx.roundRect(lx, ly, tw, 12, 3); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.fillText(label, lx+4, ly+9); ctx.font='11px Inter, sans-serif';
   };
   if(analysis && layers.smc){
     const sws = analysis.swings||[];
@@ -520,15 +524,15 @@ function drawCandles(ctx,W,H){
       const y1=Y(Math.max(obx.high,obx.low)), y2=Y(Math.min(obx.high,obx.low));
       if(y2<padT-4||y1>padT+priceH+4) return;
       const bull = kind==='bullish';
-      ctx.fillStyle = bull?'rgba(34,197,94,.13)':'rgba(239,68,68,.13)'; ctx.fillRect(x1,y1,x2-x1,Math.max(3,y2-y1));
-      ctx.strokeStyle = bull?'rgba(34,197,94,.8)':'rgba(239,68,68,.8)'; ctx.setLineDash([4,3]);
+      ctx.fillStyle = bull?'rgba(8,153,129,.13)':'rgba(242,54,69,.13)'; ctx.fillRect(x1,y1,x2-x1,Math.max(3,y2-y1));
+      ctx.strokeStyle = bull?'rgba(8,153,129,.85)':'rgba(242,54,69,.85)'; ctx.setLineDash([4,3]);
       ctx.strokeRect(x1,y1,x2-x1,Math.max(3,y2-y1)); ctx.setLineDash([]);
       const lab=(bull?'▲ ':'▼ ')+'OB '+srcTf.toUpperCase()+' '+kind;
-      ctx.font='bold 9px JetBrains Mono'; const tw=ctx.measureText(lab).width+8;
+      ctx.font='bold 9px Inter, sans-serif'; const tw=ctx.measureText(lab).width+8;
       let lx=Math.max(padL+2, Math.min(x1, padL+w-tw-2));
       const ly=Math.max(padT, Math.min(padT+priceH-13, y1-14));
-      ctx.fillStyle=bull?'#15803d':'#b91c1c'; ctx.beginPath(); ctx.roundRect(lx,ly,tw,12,3); ctx.fill();
-      ctx.fillStyle='#fff'; ctx.fillText(lab,lx+4,ly+9); ctx.font='11px JetBrains Mono';
+      ctx.fillStyle=bull?'#067a66':'#b91c1c'; ctx.beginPath(); ctx.roundRect(lx,ly,tw,12,3); ctx.fill();
+      ctx.fillStyle='#fff'; ctx.fillText(lab,lx+4,ly+9); ctx.font='11px Inter, sans-serif';
     };
     if(analysis.obs_htf){
       ['1h','4h'].forEach(srcTf=>{ const g=analysis.obs_htf[srcTf]||{};
@@ -545,10 +549,10 @@ function drawCandles(ctx,W,H){
   }
   if(lastSignal && layers.smc){
     const si = Math.max(0, data.length-2);
-    ray(lastSignal.sl, 'rgba(239,68,68,.95)', 'SL', [], '#b91c1c', si);
-    ray(lastSignal.entry, 'rgba(255,255,255,.95)', 'ENTRY', [], '#334155', si);
-    ray(lastSignal.tp1, 'rgba(34,197,94,.95)', 'TP1', [], '#15803d', si);
-    ray(lastSignal.tp2, 'rgba(16,185,129,.6)', 'TP2', [4,3], '#065f46', si);
+    ray(lastSignal.sl, 'rgba(242,54,69,.9)', 'SL', [], '#b91c1c', si);
+    ray(lastSignal.entry, 'rgba(255,255,255,.9)', 'ENTRY', [], '#334155', si);
+    ray(lastSignal.tp1, 'rgba(8,153,129,.9)', 'TP1', [], '#067a66', si);
+    ray(lastSignal.tp2, 'rgba(8,153,129,.55)', 'TP2', [4,3], '#065f46', si);
   }
   /* ---- User drawings (anchored to candle index + price, TV style) ---- */
   const drawOne = (d, ghost) => {
@@ -563,11 +567,11 @@ function drawCandles(ctx,W,H){
       [[x1,y1],[x2,y2]].forEach(([x,y])=>{ ctx.fillStyle='#38bdf8'; ctx.beginPath(); ctx.arc(x,y,3,0,7); ctx.fill(); });
       const bars=Math.abs(d.i2-d.i1), pct=d.p1?((d.p2-d.p1)/d.p1*100):0;
       const txt=`${bars} bars • ${pct>=0?'+':''}${pct.toFixed(2)}% • ${fmt(Math.abs(d.p2-d.p1),decFor(pair))}`;
-      ctx.font='bold 10px JetBrains Mono'; const tw=ctx.measureText(txt).width+10;
+      ctx.font='bold 10px Inter, sans-serif'; const tw=ctx.measureText(txt).width+10;
       let mx2=(x1+x2)/2-tw/2; mx2=Math.max(padL+2, Math.min(padL+w-tw-2, mx2));
       let my2=Math.max(padT+2, Math.min(padT+priceH-20, (y1+y2)/2-10));
       ctx.fillStyle='#0369a1'; ctx.beginPath(); ctx.roundRect(mx2,my2,tw,18,5); ctx.fill();
-      ctx.fillStyle='#fff'; ctx.fillText(txt,mx2+5,my2+13); ctx.font='11px JetBrains Mono'; }
+      ctx.fillStyle='#fff'; ctx.fillText(txt,mx2+5,my2+13); ctx.font='11px Inter, sans-serif'; }
   };
   drawings.forEach(d=>drawOne(d,false));
   if(pending && crosshair && cvHover.slot){
@@ -576,31 +580,31 @@ function drawCandles(ctx,W,H){
   }
   // last price tag (right axis)
   const last=data[data.length-1];
-  ctx.strokeStyle='rgba(34,211,238,.65)'; ctx.setLineDash([3,4]); ctx.beginPath(); ctx.moveTo(padL,Y(last.c)); ctx.lineTo(padL+w,Y(last.c)); ctx.stroke(); ctx.setLineDash([]);
-  tags.push({y:Y(last.c), text:fmt(last.c,decFor(pair)), bg:'#164e63', fg:'#a5f3fc', price:true});
+  ctx.strokeStyle='rgba(131,132,145,.8)'; ctx.setLineDash([3,4]); ctx.beginPath(); ctx.moveTo(padL,Y(last.c)); ctx.lineTo(padL+w,Y(last.c)); ctx.stroke(); ctx.setLineDash([]);
+  tags.push({y:Y(last.c), text:fmt(last.c,decFor(pair)), bg:'#363a45', fg:'#d1d4dc', price:true});
   // de-overlap tags then draw pills on right axis
   tags.sort((a,b)=>a.y-b.y);
   for(let i=1;i<tags.length;i++){ if(tags[i].y - tags[i-1].y < 17) tags[i].y = tags[i-1].y + 17; }
-  ctx.font='bold 10px JetBrains Mono';
+  ctx.font='bold 10px Inter, sans-serif';
   tags.forEach(t=>{
     const tw = Math.max(52, ctx.measureText(t.text).width + 12);
     ctx.fillStyle=t.bg; ctx.beginPath(); ctx.roundRect(padL+w+4, t.y-9, tw, 18, 5); ctx.fill();
     ctx.fillStyle=t.fg; ctx.fillText(t.text, padL+w+10, t.y+3.5);
   });
-  ctx.font='11px JetBrains Mono';
+  ctx.font='11px Inter, sans-serif';
   // crosshair
   if(crosshair){
-    ctx.strokeStyle='rgba(226,232,240,.45)'; ctx.setLineDash([4,4]);
+    ctx.strokeStyle='rgba(209,212,220,.35)'; ctx.setLineDash([4,4]);
     ctx.beginPath(); ctx.moveTo(crosshair.x, padT); ctx.lineTo(crosshair.x, padT+h); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(padL, crosshair.y); ctx.lineTo(padL+w, crosshair.y); ctx.stroke(); ctx.setLineDash([]);
     if(crosshair.y>padT && crosshair.y<padT+priceH){
       const pv = priceAtY(crosshair.y);
-      ctx.fillStyle='#1e293b'; ctx.beginPath(); ctx.roundRect(padL+w+4, crosshair.y-9, 84, 18, 5); ctx.fill();
-      ctx.fillStyle='#e2e8f0'; ctx.fillText(fmt(pv,decFor(pair)), padL+w+9, crosshair.y+4);
+      ctx.fillStyle='#363a45'; ctx.beginPath(); ctx.roundRect(padL+w+4, crosshair.y-9, 84, 18, 5); ctx.fill();
+      ctx.fillStyle='#d1d4dc'; ctx.fillText(fmt(pv,decFor(pair)), padL+w+9, crosshair.y+4);
     }
   }
   // x labels (5 ticks)
-  ctx.fillStyle='#64748b';
+  ctx.fillStyle='#787b86'; ctx.font='10px Inter, sans-serif';
   const ticks=[0, Math.floor(data.length/4), Math.floor(data.length/2), Math.floor(3*data.length/4), data.length-1];
   ticks.forEach(i=>{ if(data[i]){ const x=padL+slot*i; ctx.fillText(String(data[i].t).slice(5,16), Math.min(Math.max(x-28,padL), padL+w-72), padT+h+16); } });
   cvHover.data = data; cvHover.w=w; cvHover.padL=padL; cvHover.slot=slot; cvHover.H=H; cvHover.end=end; cvHover.count=data.length;
@@ -612,7 +616,7 @@ function drawCandles(ctx,W,H){
   }
   const live = viewEnd==null;
   $('chartMeta').textContent = pair+' • '+tf.toUpperCase()+' • '+data.length+' '+t('candles')+(live?' • '+t('live'):' • '+t('history'))+' • '+String(last.t).slice(0,16);
-  const bl=$('btnLive'); if(bl){ bl.className='pairchip !px-2.5 '+(live?'text-red-300 border-red-500/40':'text-slate-300'); bl.textContent = (live?'● ':'○ ')+t('live'); }
+  const bl=$('btnLive'); if(bl){ bl.className='chartbtn'+(live?' live':''); bl.textContent = (live?'● ':'○ ')+t('live'); }
 }
 const cvHover = {data:[], w:0, padL:0, slot:0};
 document.addEventListener('DOMContentLoaded', ()=>{
