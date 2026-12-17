@@ -328,10 +328,12 @@ class GuideEngine:
 
     # ---------------- 4-month backtest (spec page 5) ----------------
     def backtest(self, df, pair="", timeframe="", bias_mode="AUTO", manual_bias="AUTO",
-                 time_mode="ASIA_LNY", risk_r=2.0):
+                 time_mode="ASIA_LNY", risk_r=2.0, max_hold_bars=48):
         """Sequential replay of the 6-step logic. bias_mode: AUTO (H4 technical per
         slice) | BULLISH | BEARISH. Outcome at TP (risk_r R) vs SL (-1R), first hit
-        wins; NY-day cumulative < -2R stops the day (circuit breaker)."""
+        wins; NY-day cumulative < -2R stops the day (circuit breaker). max_hold_bars
+        = time-based exit: if neither TP nor SL is hit within N bars after entry,
+        close at the close price (avoids stale open trades blocking capital)."""
         if df is None or len(df) < 200:
             return {"trades": [], "win_rate": 0.0, "net_r": 0.0, "total": 0}
         df = df.reset_index(drop=True)
@@ -386,8 +388,13 @@ class GuideEngine:
                         outcome, pnl, exit_i = "WIN", risk_r, j
                         break
             if outcome is None:
-                i += step
-                continue
+                # Time-based exit: close at the close of the max_hold_bars bar
+                exit_i = min(i + max_hold_bars, len(df) - 1)
+                close_px = float(df["close"].iloc[exit_i])
+                sgn = 1 if hit["direction"] == "LONG" else -1
+                pnl = round((close_px - entry) * sgn / risk, 3)
+                outcome = "TIME"
+                i = exit_i
             day_r[day_key] = day_r.get(day_key, 0.0) + pnl
             trades.append({"entry_time": str(df["timestamp"].iloc[i]), "side": hit["direction"],
                            "entry": entry, "sl": stop, "tp": round(tp, 5),

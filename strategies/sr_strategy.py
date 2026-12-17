@@ -16,11 +16,42 @@ import pandas as pd
 
 
 class SRBreakoutEngine:
-    def __init__(self, swing_n=3, tol_pct=0.0015, buffer_pct=0.002, min_rr=2.0):
+    def __init__(self, swing_n=3, tol_pct=0.0015, buffer_pct=0.002, min_rr=2.0,
+                 atr_sl_mult=0.75, max_risk_atr=2.5):
         self.swing_n = swing_n
         self.tol_pct = tol_pct
         self.buffer_pct = buffer_pct
         self.min_rr = min_rr
+        self.atr_sl_mult = atr_sl_mult      # SL buffer = max(pct*entry, atr*mult)
+        self.max_risk_atr = max_risk_atr     # cap SL width so it can't run away on a wick
+
+    # ---------- helpers ----------
+    @staticmethod
+    def _fmt(v):
+        v = float(v)
+        if abs(v) >= 100:
+            return round(v, 2)
+        if abs(v) >= 10:
+            return round(v, 3)
+        if abs(v) >= 1:
+            return round(v, 4)
+        return round(v, 5)
+
+    @staticmethod
+    def _atr(df, period=14):
+        """Wilder-style ATR on close-to-close ranges, last value."""
+        if df is None or len(df) < period + 1:
+            return None
+        c = df["close"].astype(float).tolist()
+        h = df["high"].astype(float).tolist()
+        l = df["low"].astype(float).tolist()
+        trs = []
+        for i in range(1, len(c)):
+            tr = max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1]))
+            trs.append(tr)
+        if not trs:
+            return None
+        return sum(trs[-period:]) / period
 
     # ---------- helpers ----------
     @staticmethod
@@ -171,7 +202,9 @@ class SRBreakoutEngine:
                     conds[4]["met"] = True
                     conds[4]["detail"] = str(df['timestamp'].iloc[m])[:16]
                     entry = float(c[m])
-                    buf = abs(entry) * self.buffer_pct
+                    atr = self._atr(df.iloc[:m + 1])
+                    buf = max(abs(entry) * self.buffer_pct,
+                              atr * self.atr_sl_mult if atr else abs(entry) * self.buffer_pct)
                     if bullish:
                         sl_raw = min(l[k:m + 1])
                         sl = sl_raw - buf
@@ -179,6 +212,11 @@ class SRBreakoutEngine:
                         sl_raw = max(h[k:m + 1])
                         sl = sl_raw + buf
                     risk = abs(entry - sl)
+                    # Cap SL width so a single long wick can't blow out the risk (XAUUSD 36pt case)
+                    if atr and risk > self.max_risk_atr * atr:
+                        shrink = self.max_risk_atr * atr / risk
+                        sl = entry - (entry - sl) * shrink if bullish else entry + (sl - entry) * shrink
+                        risk = abs(entry - sl)
                     if risk > 0:
                         sgn = 1 if bullish else -1
                         tp1 = entry + sgn * max(self.min_rr * risk, risk * 1.5)
@@ -201,6 +239,7 @@ class SRBreakoutEngine:
                             "score": 5,
                             "reasons": ["SR Point A/B", "3-candle clean breakout", "Pullback retest"],
                             "sr_level": self._fmt(level),
+                            "atr": round(atr, 4) if atr else None,
                         }
 
             met = sum(1 for x in conds if x["met"])
